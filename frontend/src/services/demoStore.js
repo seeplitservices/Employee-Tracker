@@ -218,6 +218,56 @@ export async function demoRequest(action, payload = {}, token = null) {
       return { success: true, department: dept };
     }
 
+    case 'updateDepartment': {
+      if (currentUser.role !== 'Admin' && currentUser.role !== 'MD') {
+        throw new Error('Forbidden: Only Admin or MD can update departments.');
+      }
+      const idx = db.departments.findIndex((d) => d.departmentId === payload.departmentId);
+      if (idx === -1) throw new Error('Department not found.');
+      const target = db.departments[idx];
+      const oldName = target.departmentName;
+      const newName = payload.departmentName !== undefined ? String(payload.departmentName).trim() : oldName;
+      if (!newName) throw new Error('Department Name cannot be empty.');
+      if (
+        newName.toLowerCase() !== oldName.toLowerCase() &&
+        db.departments.some((d) => d.departmentId !== payload.departmentId && d.departmentName.toLowerCase() === newName.toLowerCase())
+      ) {
+        throw new Error('Another department with this name already exists.');
+      }
+      db.departments[idx] = {
+        ...target,
+        departmentName: newName,
+        departmentHead: payload.departmentHead !== undefined ? String(payload.departmentHead).trim() : target.departmentHead,
+        status: payload.status ?? target.status,
+      };
+      if (newName !== oldName) {
+        db.employees.forEach((e) => {
+          if (e.department === oldName) e.department = newName;
+        });
+        db.updates.forEach((u) => {
+          if (u.department === oldName) u.department = newName;
+        });
+      }
+      saveDb(db);
+      return { success: true, department: db.departments[idx] };
+    }
+
+    case 'deleteDepartment': {
+      if (currentUser.role !== 'Admin' && currentUser.role !== 'MD') {
+        throw new Error('Forbidden: Only Admin or MD can delete departments.');
+      }
+      const idx = db.departments.findIndex((d) => d.departmentId === payload.departmentId);
+      if (idx === -1) throw new Error('Department not found.');
+      const deptName = db.departments[idx].departmentName;
+      const assigned = db.employees.filter((e) => e.department === deptName);
+      if (assigned.length > 0) {
+        throw new Error(`Cannot delete "${deptName}" because ${assigned.length} employee(s) are assigned to it.`);
+      }
+      db.departments.splice(idx, 1);
+      saveDb(db);
+      return { success: true, message: 'Department deleted successfully.' };
+    }
+
     case 'getEmployees': {
       let list = db.employees.map(({ password: _p, ...rest }) => rest);
       if (currentUser.role === 'Employee') {

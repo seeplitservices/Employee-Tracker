@@ -145,6 +145,12 @@ function doPost(e) {
       case 'addDepartment':
         return jsonResponse_(handleAddDepartment_(activeUser, body));
 
+      case 'updateDepartment':
+        return jsonResponse_(handleUpdateDepartment_(activeUser, body));
+
+      case 'deleteDepartment':
+        return jsonResponse_(handleDeleteDepartment_(activeUser, body));
+
       case 'getEmployees':
         return jsonResponse_(handleGetEmployees_(activeUser, body));
 
@@ -515,6 +521,115 @@ function handleAddDepartment_(user, body) {
       status: 'Active'
     }
   };
+}
+
+function handleUpdateDepartment_(user, body) {
+  if (user['Role'] !== 'Admin' && user['Role'] !== 'MD') {
+    return { success: false, error: 'Forbidden: Only Admin or MD can update departments.' };
+  }
+
+  const departmentId = String(body.departmentId || '').trim();
+  if (!departmentId) {
+    return { success: false, error: 'Department ID is required.' };
+  }
+
+  const ss = getSpreadsheet_();
+  const deptSheet = ss.getSheetByName(SHEETS.DEPARTMENTS);
+  const depts = getSheetObjects_(SHEETS.DEPARTMENTS);
+  const target = depts.find(function (d) { return d['Department ID'] === departmentId; });
+  if (!target) {
+    return { success: false, error: 'Department not found.' };
+  }
+
+  const oldName = String(target['Department Name'] || '').trim();
+  const newName = body.departmentName !== undefined ? String(body.departmentName).trim() : oldName;
+  const newHead = body.departmentHead !== undefined ? String(body.departmentHead).trim() : String(target['Department Head'] || '');
+  const newStatus = body.status !== undefined ? String(body.status).trim() : String(target['Status'] || 'Active');
+
+  if (!newName) {
+    return { success: false, error: 'Department Name cannot be empty.' };
+  }
+
+  if (newName.toLowerCase() !== oldName.toLowerCase()) {
+    const dup = depts.find(function (d) {
+      return d['Department ID'] !== departmentId &&
+        String(d['Department Name']).trim().toLowerCase() === newName.toLowerCase();
+    });
+    if (dup) {
+      return { success: false, error: 'Another department with this name already exists.' };
+    }
+  }
+
+  deptSheet.getRange(target._row, 2).setValue(newName);
+  deptSheet.getRange(target._row, 3).setValue(newHead);
+  deptSheet.getRange(target._row, 4).setValue(newStatus);
+
+  // Cascade rename across Employees, Users, and Daily_Updates if name changed
+  if (newName !== oldName) {
+    const empSheet = ss.getSheetByName(SHEETS.EMPLOYEES);
+    getSheetObjects_(SHEETS.EMPLOYEES).forEach(function (e) {
+      if (String(e['Department']).trim() === oldName) {
+        empSheet.getRange(e._row, 3).setValue(newName);
+      }
+    });
+
+    const usersSheet = ss.getSheetByName(SHEETS.USERS);
+    getSheetObjects_(SHEETS.USERS).forEach(function (u) {
+      if (String(u['Department']).trim() === oldName) {
+        usersSheet.getRange(u._row, 5).setValue(newName);
+      }
+    });
+
+    const updatesSheet = ss.getSheetByName(SHEETS.DAILY_UPDATES);
+    getSheetObjects_(SHEETS.DAILY_UPDATES).forEach(function (r) {
+      if (String(r['Department']).trim() === oldName) {
+        updatesSheet.getRange(r._row, 6).setValue(newName);
+      }
+    });
+  }
+
+  return {
+    success: true,
+    department: {
+      departmentId: departmentId,
+      departmentName: newName,
+      departmentHead: newHead,
+      status: newStatus
+    }
+  };
+}
+
+function handleDeleteDepartment_(user, body) {
+  if (user['Role'] !== 'Admin' && user['Role'] !== 'MD') {
+    return { success: false, error: 'Forbidden: Only Admin or MD can delete departments.' };
+  }
+
+  const departmentId = String(body.departmentId || '').trim();
+  if (!departmentId) {
+    return { success: false, error: 'Department ID is required.' };
+  }
+
+  const ss = getSpreadsheet_();
+  const deptSheet = ss.getSheetByName(SHEETS.DEPARTMENTS);
+  const depts = getSheetObjects_(SHEETS.DEPARTMENTS);
+  const target = depts.find(function (d) { return d['Department ID'] === departmentId; });
+  if (!target) {
+    return { success: false, error: 'Department not found.' };
+  }
+
+  const deptName = String(target['Department Name'] || '').trim();
+  const assignedEmployees = getSheetObjects_(SHEETS.EMPLOYEES).filter(function (e) {
+    return String(e['Department']).trim() === deptName;
+  });
+  if (assignedEmployees.length > 0) {
+    return {
+      success: false,
+      error: 'Cannot delete "' + deptName + '" because ' + assignedEmployees.length + ' employee(s) are assigned to it. Reassign or delete those employees first.'
+    };
+  }
+
+  deptSheet.deleteRow(target._row);
+  return { success: true, message: 'Department deleted successfully.' };
 }
 
 /* ==========================================================================

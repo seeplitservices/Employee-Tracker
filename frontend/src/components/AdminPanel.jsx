@@ -12,10 +12,18 @@ export default function AdminPanel({ mode = 'employees' }) {
   const [error, setError] = useState('');
   const [toast, setToast] = useState('');
 
-  // Add Department state
+  // Add/Edit Department state
   const [deptName, setDeptName] = useState('');
   const [deptHead, setDeptHead] = useState('');
   const [savingDept, setSavingDept] = useState(false);
+  const [deptModalOpen, setDeptModalOpen] = useState(false);
+  const [editingDept, setEditingDept] = useState(null);
+  const [deptEditForm, setDeptEditForm] = useState({
+    departmentName: '',
+    departmentHead: '',
+    status: 'Active',
+  });
+  const [savingDeptEdit, setSavingDeptEdit] = useState(false);
 
   // Add/Edit Employee modal state
   const [empModalOpen, setEmpModalOpen] = useState(false);
@@ -76,6 +84,52 @@ export default function AdminPanel({ mode = 'employees' }) {
       setError(err.message || 'Failed to add department.');
     } finally {
       setSavingDept(false);
+    }
+  };
+
+  const openEditDepartment = (dept) => {
+    setEditingDept(dept);
+    setDeptEditForm({
+      departmentName: dept.departmentName,
+      departmentHead: dept.departmentHead || '',
+      status: dept.status || 'Active',
+    });
+    setDeptModalOpen(true);
+  };
+
+  const handleSaveDepartmentEdit = async (e) => {
+    e.preventDefault();
+    if (!editingDept) return;
+    setError('');
+    setSavingDeptEdit(true);
+    try {
+      await callApi('updateDepartment', {
+        departmentId: editingDept.departmentId,
+        departmentName: deptEditForm.departmentName,
+        departmentHead: deptEditForm.departmentHead,
+        status: deptEditForm.status,
+      });
+      setDeptModalOpen(false);
+      showToast('Department updated successfully.');
+      await loadData();
+    } catch (err) {
+      setError(err.message || 'Failed to update department.');
+    } finally {
+      setSavingDeptEdit(false);
+    }
+  };
+
+  const handleDeleteDepartment = async (dept) => {
+    if (!window.confirm(`Delete department "${dept.departmentName}" (${dept.departmentId})?`)) {
+      return;
+    }
+    setError('');
+    try {
+      await callApi('deleteDepartment', { departmentId: dept.departmentId });
+      showToast(`Department "${dept.departmentName}" deleted.`);
+      await loadData();
+    } catch (err) {
+      setError(err.message || 'Failed to delete department.');
     }
   };
 
@@ -227,12 +281,13 @@ export default function AdminPanel({ mode = 'employees' }) {
                     <th className="py-3 px-4 font-semibold">Department Name</th>
                     <th className="py-3 px-4 font-semibold">Department Head</th>
                     <th className="py-3 px-4 font-semibold">Status</th>
+                    <th className="py-3 px-4 font-semibold text-right">Actions</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
                   {loading ? (
                     <tr>
-                      <td colSpan={4} className="py-8 text-center text-slate-500">Loading...</td>
+                      <td colSpan={5} className="py-8 text-center text-slate-500">Loading...</td>
                     </tr>
                   ) : (
                     departments.map((d) => (
@@ -242,6 +297,22 @@ export default function AdminPanel({ mode = 'employees' }) {
                         <td className="py-3 px-4 text-slate-600">{d.departmentHead || '—'}</td>
                         <td className="py-3 px-4">
                           <StatusBadge status={d.status} />
+                        </td>
+                        <td className="py-3 px-4 text-right space-x-2 whitespace-nowrap">
+                          <button
+                            onClick={() => openEditDepartment(d)}
+                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-slate-200 text-xs font-semibold text-slate-700 hover:bg-slate-100"
+                          >
+                            <Edit3 className="w-3.5 h-3.5" />
+                            Edit
+                          </button>
+                          <button
+                            onClick={() => handleDeleteDepartment(d)}
+                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-rose-200 text-xs font-semibold text-rose-700 hover:bg-rose-50"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                            Delete
+                          </button>
                         </td>
                       </tr>
                     ))
@@ -329,6 +400,83 @@ export default function AdminPanel({ mode = 'employees' }) {
                 </tbody>
               </table>
             </div>
+          </div>
+        </div>
+      )}
+
+      {/* Department Edit Modal */}
+      {deptModalOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60">
+          <div className="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-md overflow-hidden animate-fade-in">
+            <div className="px-6 py-4 bg-[#0F294A] text-white flex items-center justify-between">
+              <h3 className="text-base font-bold">
+                Edit Department ({editingDept?.departmentId})
+              </h3>
+              <button
+                onClick={() => setDeptModalOpen(false)}
+                className="p-1 rounded-lg text-blue-200 hover:text-white"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <form onSubmit={handleSaveDepartmentEdit} className="p-6 space-y-4 text-sm">
+              <div>
+                <label className="block text-xs font-semibold text-slate-600 mb-1">
+                  Department Name *
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={deptEditForm.departmentName}
+                  onChange={(e) => setDeptEditForm({ ...deptEditForm, departmentName: e.target.value })}
+                  className="w-full px-3 py-2 rounded-lg border border-slate-300"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-slate-600 mb-1">
+                  Department Head
+                </label>
+                <input
+                  type="text"
+                  value={deptEditForm.departmentHead}
+                  onChange={(e) => setDeptEditForm({ ...deptEditForm, departmentHead: e.target.value })}
+                  className="w-full px-3 py-2 rounded-lg border border-slate-300"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-slate-600 mb-1">
+                  Status
+                </label>
+                <select
+                  value={deptEditForm.status}
+                  onChange={(e) => setDeptEditForm({ ...deptEditForm, status: e.target.value })}
+                  className="w-full px-3 py-2 rounded-lg border border-slate-300 bg-white"
+                >
+                  <option value="Active">Active</option>
+                  <option value="Inactive">Inactive</option>
+                </select>
+              </div>
+
+              <div className="pt-3 flex justify-end gap-2 border-t border-slate-200">
+                <button
+                  type="button"
+                  onClick={() => setDeptModalOpen(false)}
+                  className="px-4 py-2 rounded-lg border border-slate-300 text-slate-700 font-medium"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={savingDeptEdit}
+                  className="px-5 py-2 rounded-lg bg-[#0F294A] hover:bg-[#163A66] disabled:opacity-60 text-white font-semibold"
+                >
+                  {savingDeptEdit ? 'Saving...' : 'Save Department'}
+                </button>
+              </div>
+            </form>
           </div>
         </div>
       )}
