@@ -258,11 +258,24 @@ export async function demoRequest(action, payload = {}, token = null) {
       const idx = db.employees.findIndex((e) => e.employeeId === payload.employeeId);
       if (idx === -1) throw new Error('Employee not found.');
       const target = db.employees[idx];
+      const newUname = payload.username !== undefined
+        ? String(payload.username).trim().toLowerCase()
+        : target.username;
+      if (!newUname) throw new Error('Username cannot be empty.');
+      if (newUname !== target.username) {
+        if (db.employees.some((e) => e.username.toLowerCase() === newUname && e.employeeId !== payload.employeeId)) {
+          throw new Error('Username already exists.');
+        }
+        if (!payload.newPassword || payload.newPassword.length < 6) {
+          throw new Error('Please enter a new password (min 6 characters) when changing username.');
+        }
+      }
       db.employees[idx] = {
         ...target,
         employeeName: payload.employeeName ?? target.employeeName,
         department: payload.department ?? target.department,
         designation: payload.designation ?? target.designation,
+        username: newUname,
         reportingManager: payload.reportingManager ?? target.reportingManager,
         status: payload.status ?? target.status,
         role: payload.role ?? target.role,
@@ -270,6 +283,18 @@ export async function demoRequest(action, payload = {}, token = null) {
       };
       saveDb(db);
       return { success: true, message: 'Employee updated successfully.' };
+    }
+
+    case 'deleteEmployee': {
+      if (currentUser.role !== 'Admin') throw new Error('Forbidden: Only Administrator can delete employees.');
+      if (payload.employeeId === currentUser.employeeId) {
+        throw new Error('You cannot delete your own active Administrator account.');
+      }
+      const idx = db.employees.findIndex((e) => e.employeeId === payload.employeeId);
+      if (idx === -1) throw new Error('Employee not found.');
+      db.employees.splice(idx, 1);
+      saveDb(db);
+      return { success: true, message: 'Employee deleted successfully.' };
     }
 
     case 'submitDailyWork': {

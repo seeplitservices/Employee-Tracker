@@ -1,11 +1,11 @@
 import React, { useState, useEffect, useCallback } from 'react';
-import { UserPlus, Building2, Edit3, X, AlertCircle, CheckCircle2 } from 'lucide-react';
+import { UserPlus, Building2, Edit3, Trash2, X, AlertCircle, CheckCircle2 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { ROLE_OPTIONS } from '../constants/workCategories';
 import StatusBadge from './StatusBadge';
 
 export default function AdminPanel({ mode = 'employees' }) {
-  const { callApi } = useAuth();
+  const { user, callApi } = useAuth();
   const [employees, setEmployees] = useState([]);
   const [departments, setDepartments] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -120,6 +120,7 @@ export default function AdminPanel({ mode = 'employees' }) {
           employeeName: empForm.employeeName,
           department: empForm.department,
           designation: empForm.designation,
+          username: empForm.username,
           reportingManager: empForm.reportingManager,
           role: empForm.role,
           status: empForm.status,
@@ -136,6 +137,20 @@ export default function AdminPanel({ mode = 'employees' }) {
       setError(err.message || 'Failed to save employee.');
     } finally {
       setSavingEmp(false);
+    }
+  };
+
+  const handleDeleteEmployee = async (emp) => {
+    if (!window.confirm(`Delete employee "${emp.employeeName}" (${emp.employeeId})? This will remove their login access.`)) {
+      return;
+    }
+    setError('');
+    try {
+      await callApi('deleteEmployee', { employeeId: emp.employeeId });
+      showToast(`Employee ${emp.employeeName} deleted.`);
+      await loadData();
+    } catch (err) {
+      setError(err.message || 'Failed to delete employee.');
     }
   };
 
@@ -266,7 +281,7 @@ export default function AdminPanel({ mode = 'employees' }) {
                     <th className="py-3 px-4 font-semibold">Username</th>
                     <th className="py-3 px-4 font-semibold">Role</th>
                     <th className="py-3 px-4 font-semibold">Status</th>
-                    <th className="py-3 px-4 font-semibold text-right">Edit</th>
+                    <th className="py-3 px-4 font-semibold text-right">Actions</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
@@ -290,7 +305,7 @@ export default function AdminPanel({ mode = 'employees' }) {
                         <td className="py-3 px-4">
                           <StatusBadge status={emp.status} />
                         </td>
-                        <td className="py-3 px-4 text-right">
+                        <td className="py-3 px-4 text-right space-x-2 whitespace-nowrap">
                           <button
                             onClick={() => openEditEmployee(emp)}
                             className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-slate-200 text-xs font-semibold text-slate-700 hover:bg-slate-100"
@@ -298,6 +313,15 @@ export default function AdminPanel({ mode = 'employees' }) {
                             <Edit3 className="w-3.5 h-3.5" />
                             Edit
                           </button>
+                          {emp.employeeId !== user?.employeeId && (
+                            <button
+                              onClick={() => handleDeleteEmployee(emp)}
+                              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-rose-200 text-xs font-semibold text-rose-700 hover:bg-rose-50"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                              Delete
+                            </button>
+                          )}
                         </td>
                       </tr>
                     ))
@@ -391,19 +415,25 @@ export default function AdminPanel({ mode = 'employees' }) {
                   <input
                     type="text"
                     required
-                    disabled={Boolean(editingEmp)}
                     value={empForm.username}
                     onChange={(e) => setEmpForm({ ...empForm, username: e.target.value })}
-                    className="w-full px-3 py-2 rounded-lg border border-slate-300 disabled:bg-slate-100"
+                    className="w-full px-3 py-2 rounded-lg border border-slate-300"
                   />
                 </div>
                 <div>
                   <label className="block text-xs font-semibold text-slate-600 mb-1">
-                    {editingEmp ? 'New Password (leave blank to keep)' : 'Password (min 6 chars) *'}
+                    {editingEmp
+                      ? empForm.username.trim().toLowerCase() !== editingEmp.username.toLowerCase()
+                        ? 'New Password (required for username change) *'
+                        : 'New Password (leave blank to keep)'
+                      : 'Password (min 6 chars) *'}
                   </label>
                   <input
                     type="password"
-                    required={!editingEmp}
+                    required={
+                      !editingEmp ||
+                      empForm.username.trim().toLowerCase() !== editingEmp.username.toLowerCase()
+                    }
                     minLength={6}
                     value={empForm.password}
                     onChange={(e) => setEmpForm({ ...empForm, password: e.target.value })}

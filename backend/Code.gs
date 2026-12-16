@@ -154,6 +154,9 @@ function doPost(e) {
       case 'updateEmployee':
         return jsonResponse_(handleUpdateEmployee_(activeUser, body));
 
+      case 'deleteEmployee':
+        return jsonResponse_(handleDeleteEmployee_(activeUser, body));
+
       case 'submitDailyWork':
         return jsonResponse_(handleSubmitDailyWork_(activeUser, body));
 
@@ -665,6 +668,32 @@ function handleUpdateEmployee_(user, body) {
     return { success: false, error: 'Employee not found.' };
   }
 
+  const users = getSheetObjects_(SHEETS.USERS);
+  const usr = users.find(function (u) { return u['Employee ID'] === employeeId; });
+
+  const oldUsername = String(emp['Username'] || '').trim().toLowerCase();
+  const newUsername = body.username !== undefined ? String(body.username).trim().toLowerCase() : oldUsername;
+  if (!newUsername) {
+    return { success: false, error: 'Username cannot be empty.' };
+  }
+
+  const usernameChanged = newUsername !== oldUsername;
+  if (usernameChanged) {
+    const dupUser = users.find(function (u) {
+      return String(u['Username']).trim().toLowerCase() === newUsername && u['Employee ID'] !== employeeId;
+    });
+    if (dupUser) {
+      return { success: false, error: 'Username already exists.' };
+    }
+    if (!body.newPassword || String(body.newPassword).length < 6) {
+      return { success: false, error: 'Please enter a new password (min 6 characters) when changing username.' };
+    }
+  }
+
+  if (body.newPassword && String(body.newPassword).length < 6) {
+    return { success: false, error: 'New password must be at least 6 characters.' };
+  }
+
   const newName = body.employeeName !== undefined ? String(body.employeeName).trim() : emp['Employee Name'];
   const newDept = body.department !== undefined ? String(body.department).trim() : emp['Department'];
   const newDesig = body.designation !== undefined ? String(body.designation).trim() : emp['Designation'];
@@ -674,12 +703,12 @@ function handleUpdateEmployee_(user, body) {
   empSheet.getRange(emp._row, 2).setValue(newName);
   empSheet.getRange(emp._row, 3).setValue(newDept);
   empSheet.getRange(emp._row, 4).setValue(newDesig);
+  empSheet.getRange(emp._row, 5).setValue(newUsername);
   empSheet.getRange(emp._row, 7).setValue(newManager);
   empSheet.getRange(emp._row, 8).setValue(newStatus);
 
-  const users = getSheetObjects_(SHEETS.USERS);
-  const usr = users.find(function (u) { return u['Employee ID'] === employeeId; });
   if (usr) {
+    usersSheet.getRange(usr._row, 2).setValue(newUsername);
     if (body.role && VALID_ROLES.indexOf(body.role) !== -1) {
       usersSheet.getRange(usr._row, 4).setValue(body.role);
     }
@@ -687,13 +716,47 @@ function handleUpdateEmployee_(user, body) {
     usersSheet.getRange(usr._row, 7).setValue(newStatus);
 
     if (body.newPassword && String(body.newPassword).length >= 6) {
-      const pwHash = hashPassword_(usr['Username'], String(body.newPassword));
+      const pwHash = hashPassword_(newUsername, String(body.newPassword));
       usersSheet.getRange(usr._row, 3).setValue(pwHash);
       empSheet.getRange(emp._row, 6).setValue(pwHash);
     }
   }
 
   return { success: true, message: 'Employee updated successfully.' };
+}
+
+function handleDeleteEmployee_(user, body) {
+  if (user['Role'] !== 'Admin') {
+    return { success: false, error: 'Forbidden: Only Administrator can delete employees.' };
+  }
+
+  const employeeId = String(body.employeeId || '').trim();
+  if (!employeeId) {
+    return { success: false, error: 'Employee ID is required.' };
+  }
+  if (employeeId === user['Employee ID']) {
+    return { success: false, error: 'You cannot delete your own active Administrator account.' };
+  }
+
+  const ss = getSpreadsheet_();
+  const empSheet = ss.getSheetByName(SHEETS.EMPLOYEES);
+  const usersSheet = ss.getSheetByName(SHEETS.USERS);
+
+  const employees = getSheetObjects_(SHEETS.EMPLOYEES);
+  const emp = employees.find(function (e) { return e['Employee ID'] === employeeId; });
+  if (!emp) {
+    return { success: false, error: 'Employee not found.' };
+  }
+
+  empSheet.deleteRow(emp._row);
+
+  const users = getSheetObjects_(SHEETS.USERS);
+  const usr = users.find(function (u) { return u['Employee ID'] === employeeId; });
+  if (usr) {
+    usersSheet.deleteRow(usr._row);
+  }
+
+  return { success: true, message: 'Employee deleted successfully.' };
 }
 
 /* ==========================================================================
