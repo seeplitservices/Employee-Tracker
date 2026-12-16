@@ -13,7 +13,7 @@ import {
 import CompanyLogo from './CompanyLogo';
 import { useAuth } from '../context/AuthContext';
 import { isDemoMode } from '../services/api';
-import { getTodayDateISO } from '../constants/workCategories';
+import { getTodayDateISO, isExecutiveRole } from '../constants/workCategories';
 
 export default function Layout({ activeTab, setActiveTab, children }) {
   const { user, logout } = useAuth();
@@ -25,12 +25,12 @@ export default function Layout({ activeTab, setActiveTab, children }) {
   } else if (user?.role === 'Department Head') {
     navItems.push({ id: 'management-dashboard', label: 'Department Dashboard', icon: LayoutDashboard });
     navItems.push({ id: 'employee-dashboard', label: 'My Daily Work', icon: ClipboardCheck });
-  } else if (user?.role === 'MD' || user?.role === 'PD') {
-    navItems.push({ id: 'management-dashboard', label: 'Executive Dashboard', icon: LayoutDashboard });
   } else if (user?.role === 'Admin') {
     navItems.push({ id: 'management-dashboard', label: 'All Reports', icon: LayoutDashboard });
     navItems.push({ id: 'admin-employees', label: 'Employees & Users', icon: Users });
     navItems.push({ id: 'admin-departments', label: 'Departments', icon: Building2 });
+  } else if (isExecutiveRole(user?.role)) {
+    navItems.push({ id: 'management-dashboard', label: 'Executive Dashboard', icon: LayoutDashboard });
   }
 
   const handleSelect = (id) => {

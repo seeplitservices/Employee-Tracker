@@ -12,14 +12,14 @@ import {
   Building2,
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
-import { getTodayDateISO, STATUS_OPTIONS } from '../constants/workCategories';
+import { getTodayDateISO, STATUS_OPTIONS, isExecutiveRole } from '../constants/workCategories';
 import { exportUpdatesToCSV } from '../utils/csvExport';
 import StatusBadge from './StatusBadge';
 import ReportDetailModal from './ReportDetailModal';
 
 export default function ManagementDashboard() {
   const { user, callApi } = useAuth();
-  const isExecutive = user?.role === 'MD' || user?.role === 'PD' || user?.role === 'Admin';
+  const isExecutive = isExecutiveRole(user?.role);
 
   const [selectedDate, setSelectedDate] = useState(getTodayDateISO());
   const [selectedDept, setSelectedDept] = useState(isExecutive ? 'All' : user?.department || '');

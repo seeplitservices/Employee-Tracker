@@ -5,6 +5,7 @@ import Layout from './components/Layout';
 import EmployeeDashboard from './components/EmployeeDashboard';
 import ManagementDashboard from './components/ManagementDashboard';
 import AdminPanel from './components/AdminPanel';
+import { isExecutiveRole } from './constants/workCategories';
 
 function AppShell() {
   const { isAuthenticated, user, initializing } = useAuth();
@@ -14,10 +15,10 @@ function AppShell() {
     if (!user) return;
     if (user.role === 'Employee') {
       setActiveTab('employee-dashboard');
-    } else if (user.role === 'Department Head' || user.role === 'MD' || user.role === 'PD') {
-      setActiveTab('management-dashboard');
     } else if (user.role === 'Admin') {
       setActiveTab('admin-employees');
+    } else if (user.role === 'Department Head' || isExecutiveRole(user.role)) {
+      setActiveTab('management-dashboard');
     }
   }, [user]);
 

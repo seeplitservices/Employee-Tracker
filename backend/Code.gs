@@ -72,7 +72,25 @@ const DEFAULT_DEPARTMENTS = [
 ];
 
 const VALID_STATUSES = ['Completed', 'In Progress', 'Pending'];
-const VALID_ROLES = ['MD', 'PD', 'Department Head', 'Employee', 'Admin'];
+const EXECUTIVE_ROLES = ['MD', 'JMD', 'PD', 'Plant Director', 'Management', 'Admin'];
+const VALID_ROLES = ['Employee', 'Department Head', 'PD', 'Plant Director', 'JMD', 'MD', 'Management', 'Admin'];
+
+function isExecutiveRole_(role) {
+  return EXECUTIVE_ROLES.indexOf(role) !== -1;
+}
+
+function isExemptFromDailyWork_(role, designation) {
+  if (isExecutiveRole_(role)) return true;
+  const desig = String(designation || '').trim().toLowerCase();
+  return (
+    desig === 'managing director' ||
+    desig === 'joint managing director' ||
+    desig === 'plant director' ||
+    desig === 'project director' ||
+    desig === 'management' ||
+    desig === 'administrator'
+  );
+}
 
 /**
  * HTTP GET handler - health check and basic metadata
@@ -879,6 +897,12 @@ function handleDeleteEmployee_(user, body) {
  * ========================================================================== */
 
 function handleSubmitDailyWork_(user, body) {
+  if (isExecutiveRole_(user['Role'])) {
+    return {
+      success: false,
+      error: 'Management and Administrator levels do not need to submit daily work reports.'
+    };
+  }
   const emp = findEmployeeById_(user['Employee ID']);
   const empName = emp ? emp['Employee Name'] : user['Username'];
   const department = user['Department'];
@@ -991,7 +1015,7 @@ function handleGetDailyUpdates_(user, body) {
       return r.submissionDate === filterDate;
     });
   }
-  if (filterDept && filterDept !== 'All' && (role === 'MD' || role === 'PD' || role === 'Admin')) {
+  if (filterDept && filterDept !== 'All' && isExecutiveRole_(role)) {
     mapped = mapped.filter(function (r) {
       return r.department === filterDept;
     });
@@ -1019,7 +1043,7 @@ function handleGetDailyUpdates_(user, body) {
 
 function handleAddManagementComment_(user, body) {
   const role = user['Role'];
-  if (role !== 'MD' && role !== 'PD' && role !== 'Department Head' && role !== 'Admin') {
+  if (!isExecutiveRole_(role) && role !== 'Department Head') {
     return { success: false, error: 'Forbidden: Only Management or Department Heads can add comments.' };
   }
 
@@ -1066,8 +1090,17 @@ function handleGetDashboardSummary_(user, body) {
     Utilities.formatDate(new Date(), TIMEZONE, 'yyyy-MM-dd');
   const filterDept = String((body && body.department) || '').trim();
 
+  const users = getSheetObjects_(SHEETS.USERS);
+  const userRoleMap = {};
+  users.forEach(function (u) {
+    userRoleMap[u['Employee ID']] = u['Role'];
+  });
+
+  // Exclude MD, Joint Managing Director, Plant Director, PD, Management, and Admin from daily work reporting
   const allEmployees = getSheetObjects_(SHEETS.EMPLOYEES).filter(function (e) {
-    return e['Status'] === 'Active';
+    if (e['Status'] !== 'Active') return false;
+    const empRole = userRoleMap[e['Employee ID']] || 'Employee';
+    return !isExemptFromDailyWork_(empRole, e['Designation']);
   });
   const allUpdates = getSheetObjects_(SHEETS.DAILY_UPDATES);
 

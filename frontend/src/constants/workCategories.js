@@ -28,9 +28,25 @@ export const ROLE_OPTIONS = [
   'Employee',
   'Department Head',
   'PD',
+  'Plant Director',
+  'JMD',
   'MD',
+  'Management',
   'Admin',
 ];
+
+export const EXECUTIVE_ROLES = [
+  'MD',
+  'JMD',
+  'PD',
+  'Plant Director',
+  'Management',
+  'Admin',
+];
+
+export function isExecutiveRole(role) {
+  return EXECUTIVE_ROLES.includes(role);
+}
 
 export function getTodayDateISO() {
   const now = new Date();

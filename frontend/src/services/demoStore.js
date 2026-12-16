@@ -3,7 +3,22 @@
  * Used ONLY when VITE_APPS_SCRIPT_URL is not configured or VITE_USE_DEMO_MODE=true.
  */
 
+import { isExecutiveRole } from '../constants/workCategories';
+
 const DEMO_DB_KEY = 'saravanan_demo_db_v1';
+
+function isExemptFromDailyWork(emp) {
+  if (isExecutiveRole(emp.role)) return true;
+  const d = String(emp.designation || '').trim().toLowerCase();
+  return [
+    'managing director',
+    'joint managing director',
+    'plant director',
+    'project director',
+    'management',
+    'administrator',
+  ].includes(d);
+}
 
 const DEFAULT_DEPTS = [
   'Tendering',
@@ -348,6 +363,9 @@ export async function demoRequest(action, payload = {}, token = null) {
     }
 
     case 'submitDailyWork': {
+      if (isExecutiveRole(currentUser.role)) {
+        throw new Error('Management and Administrator levels do not need to submit daily work reports.');
+      }
       const now = new Date();
       const sub = {
         submissionId: `SUB-${Date.now().toString().slice(-6)}`,
@@ -378,7 +396,7 @@ export async function demoRequest(action, payload = {}, token = null) {
         list = list.filter((u) => u.department === currentUser.department);
       }
       if (payload.date) list = list.filter((u) => u.submissionDate === payload.date);
-      if (payload.department && payload.department !== 'All' && ['MD', 'PD', 'Admin'].includes(currentUser.role)) {
+      if (payload.department && payload.department !== 'All' && isExecutiveRole(currentUser.role)) {
         list = list.filter((u) => u.department === payload.department);
       }
       if (payload.employeeId && payload.employeeId !== 'All' && currentUser.role !== 'Employee') {
@@ -391,7 +409,7 @@ export async function demoRequest(action, payload = {}, token = null) {
     }
 
     case 'addManagementComment': {
-      if (!['MD', 'PD', 'Department Head', 'Admin'].includes(currentUser.role)) {
+      if (!isExecutiveRole(currentUser.role) && currentUser.role !== 'Department Head') {
         throw new Error('Forbidden');
       }
       const idx = db.updates.findIndex((u) => u.submissionId === payload.submissionId);
@@ -410,7 +428,7 @@ export async function demoRequest(action, payload = {}, token = null) {
 
     case 'getDashboardSummary': {
       const targetDate = payload.date || new Date().toISOString().slice(0, 10);
-      const activeEmps = db.employees.filter((e) => e.status === 'Active');
+      const activeEmps = db.employees.filter((e) => e.status === 'Active' && !isExemptFromDailyWork(e));
       let scopedEmps = activeEmps;
       if (currentUser.role === 'Department Head') {
         scopedEmps = activeEmps.filter((e) => e.department === currentUser.department);
