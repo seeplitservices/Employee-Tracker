@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import {
   LayoutDashboard,
   Users,
@@ -15,6 +15,7 @@ import {
   X,
   CalendarDays,
   ShieldCheck,
+  Bell,
 } from 'lucide-react';
 import CompanyLogo from './CompanyLogo';
 import { useAuth } from '../context/AuthContext';
@@ -22,8 +23,37 @@ import { isDemoMode } from '../services/api';
 import { getTodayDateISO, isAdminRole } from '../constants/workCategories';
 
 export default function Layout({ activeTab, setActiveTab, children }) {
-  const { user, logout } = useAuth();
+  const { user, logout, callApi } = useAuth();
   const [mobileOpen, setMobileOpen] = useState(false);
+  const [notifOpen, setNotifOpen] = useState(false);
+  const [notifications, setNotifications] = useState([]);
+
+  const fetchNotifications = useCallback(async () => {
+    try {
+      const res = await callApi('getNotifications', {});
+      setNotifications(res.notifications || []);
+    } catch {
+      // ignore transient errors in header polling
+    }
+  }, [callApi]);
+
+  useEffect(() => {
+    fetchNotifications();
+    const timer = setInterval(fetchNotifications, 60000);
+    return () => clearInterval(timer);
+  }, [fetchNotifications, activeTab]);
+
+  const handleAckFromNotif = async (reminderId) => {
+    try {
+      await callApi('acknowledgeMomReminder', {
+        reminderId,
+        acknowledgementStatus: 'Acknowledged',
+      });
+      await fetchNotifications();
+    } catch {
+      // ignore
+    }
+  };
 
   const adminNav = [
     { id: 'admin-dashboard', label: 'Dashboard', icon: LayoutDashboard },
@@ -162,11 +192,87 @@ export default function Layout({ activeTab, setActiveTab, children }) {
             </div>
           </div>
 
-          <div className="flex items-center gap-3 shrink-0">
+          <div className="flex items-center gap-3 shrink-0 relative">
             <div className="hidden sm:flex items-center gap-2 px-3 py-1.5 rounded-lg bg-slate-100 text-slate-700 text-xs font-medium">
               <CalendarDays className="w-4 h-4 text-[#0F294A]" />
               <span>{getTodayDateISO()}</span>
             </div>
+
+            {/* Notification Bell & History */}
+            <div className="relative">
+              <button
+                onClick={() => setNotifOpen((v) => !v)}
+                className="relative p-2 rounded-lg border border-slate-200 text-slate-700 hover:bg-slate-100"
+                aria-label="Notifications"
+              >
+                <Bell className="w-4 h-4" />
+                {notifications.length > 0 && (
+                  <span className="absolute -top-1.5 -right-1.5 min-w-[18px] h-[18px] px-1 rounded-full bg-rose-600 text-white text-[10px] font-bold flex items-center justify-center">
+                    {notifications.length}
+                  </span>
+                )}
+              </button>
+
+              {notifOpen && (
+                <div className="absolute right-0 mt-2 w-80 sm:w-96 bg-white rounded-2xl shadow-2xl border border-slate-200 z-50 overflow-hidden animate-fade-in">
+                  <div className="px-4 py-3 bg-[#0F294A] text-white flex items-center justify-between">
+                    <span className="text-xs font-bold">
+                      Notification History ({notifications.length})
+                    </span>
+                    <button
+                      onClick={() => setNotifOpen(false)}
+                      className="text-blue-200 hover:text-white"
+                    >
+                      <X className="w-4 h-4" />
+                    </button>
+                  </div>
+                  <div className="max-h-80 overflow-y-auto divide-y divide-slate-100">
+                    {notifications.length === 0 ? (
+                      <div className="p-6 text-center text-xs text-slate-500">
+                        No pending MOM reminders or deadline alerts.
+                      </div>
+                    ) : (
+                      notifications.map((n) => (
+                        <div key={n.id} className="p-3.5 text-xs space-y-1.5 hover:bg-slate-50">
+                          <div className="flex items-center justify-between gap-2">
+                            <span
+                              className={`px-2 py-0.5 rounded font-semibold text-[10px] ${
+                                n.type === 'overdue'
+                                  ? 'bg-rose-100 text-rose-800'
+                                  : n.type === 'approaching'
+                                  ? 'bg-amber-100 text-amber-800'
+                                  : 'bg-blue-100 text-blue-800'
+                              }`}
+                            >
+                              {n.title}
+                            </span>
+                            <span className="text-[11px] text-slate-400">
+                              {n.reminder?.momId}
+                            </span>
+                          </div>
+                          <div className="font-semibold text-slate-900">{n.message}</div>
+                          {n.reminder?.discussionPoint && (
+                            <div className="text-[11px] text-slate-500">
+                              Discussion: {n.reminder.discussionPoint}
+                            </div>
+                          )}
+                          {!isAdminRole(user?.role) &&
+                            n.reminder?.acknowledgementStatus !== 'Acknowledged' && (
+                              <button
+                                onClick={() => handleAckFromNotif(n.reminder.reminderId)}
+                                className="mt-1 px-2.5 py-1 rounded bg-[#0F294A] text-white text-[11px] font-semibold hover:bg-[#163A66]"
+                              >
+                                Acknowledge
+                              </button>
+                            )}
+                        </div>
+                      ))
+                    )}
+                  </div>
+                </div>
+              )}
+            </div>
+
             <div className="text-right hidden md:block">
               <div className="text-xs font-semibold text-slate-800">{user?.employeeName}</div>
               <div className="text-[11px] text-slate-500">

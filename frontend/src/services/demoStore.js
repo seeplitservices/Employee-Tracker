@@ -154,7 +154,81 @@ function createInitialDb() {
     },
   ];
 
-  return { departments, employees, updates, todos };
+  const activities = [
+    {
+      activityId: 'ACT-DEMO-001',
+      employeeId: 'EMP-002',
+      employeeName: 'Arun Prakash',
+      department: 'Project',
+      workTitle: 'BOQ Preparation',
+      workDescription: 'Prepare LT Panel BOQ for Chennai Metro Substation',
+      workCategory: 'BOQ',
+      workStatus: 'Completed',
+      startDate: yesterday,
+      startTime: '09:15:00',
+      endDate: yesterday,
+      endTime: '12:15:00',
+      totalDuration: '3 Hours',
+      lastUpdatedDate: yesterday,
+      lastUpdatedTime: '12:15:00',
+      progressHistory: [
+        { progressId: 'PRG-1', activityId: 'ACT-DEMO-001', employeeId: 'EMP-002', progressDescription: 'Work Started', updateDate: yesterday, updateTime: '09:15:00' },
+        { progressId: 'PRG-2', activityId: 'ACT-DEMO-001', employeeId: 'EMP-002', progressDescription: 'Completed switchgear line items', updateDate: yesterday, updateTime: '10:30:00' },
+        { progressId: 'PRG-3', activityId: 'ACT-DEMO-001', employeeId: 'EMP-002', progressDescription: 'Updated busbar & cable gland quantities', updateDate: yesterday, updateTime: '11:45:00' },
+        { progressId: 'PRG-4', activityId: 'ACT-DEMO-001', employeeId: 'EMP-002', progressDescription: 'Work Ended (3 Hours)', updateDate: yesterday, updateTime: '12:15:00' },
+      ],
+    },
+    {
+      activityId: 'ACT-DEMO-002',
+      employeeId: 'EMP-002',
+      employeeName: 'Arun Prakash',
+      department: 'Project',
+      workTitle: 'Vendor Quotation Follow-up',
+      workDescription: 'Follow up with Siemens & ABB for 1250A ACB quotes',
+      workCategory: 'Quotation',
+      workStatus: 'In Progress',
+      startDate: today,
+      startTime: '09:30:00',
+      endDate: '',
+      endTime: '',
+      totalDuration: '',
+      lastUpdatedDate: today,
+      lastUpdatedTime: '11:00:00',
+      progressHistory: [
+        { progressId: 'PRG-5', activityId: 'ACT-DEMO-002', employeeId: 'EMP-002', progressDescription: 'Work Started', updateDate: today, updateTime: '09:30:00' },
+        { progressId: 'PRG-6', activityId: 'ACT-DEMO-002', employeeId: 'EMP-002', progressDescription: 'Received Siemens quote; awaiting ABB revision', updateDate: today, updateTime: '11:00:00' },
+      ],
+    },
+  ];
+
+  const momReminders = [
+    {
+      reminderId: 'REM-DEMO-001',
+      momId: 'MOM-20261220-01',
+      discussionPoint: 'Weekly Project Review – Metro Substation LT Panel Delivery',
+      actionPoint: 'Submit final copper busbar BOQ & vendor delivery schedule',
+      assignedBy: 'System Administrator',
+      assignedEmployeeId: 'EMP-002',
+      assignedDate: yesterday,
+      targetDate: today,
+      acknowledgementStatus: 'Pending',
+      taskStatus: 'Pending',
+    },
+    {
+      reminderId: 'REM-DEMO-002',
+      momId: 'MOM-20261218-04',
+      discussionPoint: 'Design Freeze Meeting – 11kV VCB Panel',
+      actionPoint: 'Upload revised GA drawing Rev-02 for client sign-off',
+      assignedBy: 'System Administrator',
+      assignedEmployeeId: 'EMP-002',
+      assignedDate: yesterday,
+      targetDate: yesterday,
+      acknowledgementStatus: 'Pending',
+      taskStatus: 'In Progress',
+    },
+  ];
+
+  return { departments, employees, updates, todos, activities, momReminders };
 }
 
 function loadDb() {
@@ -541,6 +615,260 @@ export async function demoRequest(action, payload = {}, token = null) {
       db.todos.splice(idx, 1);
       saveDb(db);
       return { success: true };
+    }
+
+    case 'getActivities': {
+      let list = [...(db.activities || [])];
+      if (!isAdmin) {
+        list = list.filter((a) => a.employeeId === currentUser.employeeId);
+      } else {
+        if (payload.department && payload.department !== 'All') {
+          list = list.filter((a) => a.department === payload.department);
+        }
+        if (payload.employeeId && payload.employeeId !== 'All') {
+          list = list.filter((a) => a.employeeId === payload.employeeId);
+        }
+      }
+      if (payload.status && payload.status !== 'All') {
+        list = list.filter((a) => a.workStatus === payload.status);
+      }
+      if (payload.date) {
+        list = list.filter((a) => a.startDate === payload.date || a.lastUpdatedDate === payload.date);
+      }
+      return { success: true, activities: list };
+    }
+
+    case 'createActivity': {
+      if (isAdmin) throw new Error('Admin accounts do not create employee activities.');
+      const now = new Date();
+      const dateStr = now.toISOString().slice(0, 10);
+      const timeStr = now.toTimeString().slice(0, 8);
+      const actId = `ACT-${Date.now().toString().slice(-6)}`;
+      const startNow = Boolean(payload.startImmediately);
+      const act = {
+        activityId: actId,
+        employeeId: currentUser.employeeId,
+        employeeName: currentUser.employeeName,
+        department: currentUser.department,
+        workTitle: String(payload.workTitle || '').trim(),
+        workDescription: String(payload.workDescription || '').trim(),
+        workCategory: payload.workCategory || 'Other',
+        workStatus: startNow ? 'In Progress' : 'Pending',
+        startDate: startNow ? dateStr : '',
+        startTime: startNow ? timeStr : '',
+        endDate: '',
+        endTime: '',
+        totalDuration: '',
+        lastUpdatedDate: dateStr,
+        lastUpdatedTime: timeStr,
+        progressHistory: startNow
+          ? [{ progressId: `PRG-${Date.now()}`, activityId: actId, employeeId: currentUser.employeeId, progressDescription: 'Work Started', updateDate: dateStr, updateTime: timeStr }]
+          : [],
+      };
+      db.activities = db.activities || [];
+      db.activities.unshift(act);
+      saveDb(db);
+      return { success: true, activity: act };
+    }
+
+    case 'startActivity': {
+      db.activities = db.activities || [];
+      const idx = db.activities.findIndex((a) => a.activityId === payload.activityId);
+      if (idx === -1) throw new Error('Activity not found.');
+      const act = db.activities[idx];
+      if (act.employeeId !== currentUser.employeeId) throw new Error('Forbidden');
+      if (act.startDate && act.startTime) throw new Error('Activity has already been started.');
+      const now = new Date();
+      const dateStr = now.toISOString().slice(0, 10);
+      const timeStr = now.toTimeString().slice(0, 8);
+      act.workStatus = 'In Progress';
+      act.startDate = dateStr;
+      act.startTime = timeStr;
+      act.lastUpdatedDate = dateStr;
+      act.lastUpdatedTime = timeStr;
+      act.progressHistory = act.progressHistory || [];
+      act.progressHistory.push({
+        progressId: `PRG-${Date.now()}`,
+        activityId: act.activityId,
+        employeeId: currentUser.employeeId,
+        progressDescription: 'Work Started',
+        updateDate: dateStr,
+        updateTime: timeStr,
+      });
+      saveDb(db);
+      return { success: true, startDate: dateStr, startTime: timeStr };
+    }
+
+    case 'updateActivityProgress': {
+      db.activities = db.activities || [];
+      const idx = db.activities.findIndex((a) => a.activityId === payload.activityId);
+      if (idx === -1) throw new Error('Activity not found.');
+      const act = db.activities[idx];
+      if (act.employeeId !== currentUser.employeeId) throw new Error('Forbidden');
+      if (act.workStatus === 'Completed') throw new Error('Completed activities cannot be updated.');
+      const now = new Date();
+      const dateStr = now.toISOString().slice(0, 10);
+      const timeStr = now.toTimeString().slice(0, 8);
+      if (!act.startDate || !act.startTime) {
+        act.workStatus = 'In Progress';
+        act.startDate = dateStr;
+        act.startTime = timeStr;
+      }
+      act.lastUpdatedDate = dateStr;
+      act.lastUpdatedTime = timeStr;
+      const entry = {
+        progressId: `PRG-${Date.now()}`,
+        activityId: act.activityId,
+        employeeId: currentUser.employeeId,
+        progressDescription: String(payload.progressDescription || '').trim(),
+        updateDate: dateStr,
+        updateTime: timeStr,
+      };
+      act.progressHistory = act.progressHistory || [];
+      act.progressHistory.push(entry);
+      saveDb(db);
+      return { success: true, progress: entry };
+    }
+
+    case 'endActivity': {
+      db.activities = db.activities || [];
+      const idx = db.activities.findIndex((a) => a.activityId === payload.activityId);
+      if (idx === -1) throw new Error('Activity not found.');
+      const act = db.activities[idx];
+      if (act.employeeId !== currentUser.employeeId) throw new Error('Forbidden');
+      if (act.workStatus === 'Completed') throw new Error('Activity is already completed.');
+      const now = new Date();
+      const dateStr = now.toISOString().slice(0, 10);
+      const timeStr = now.toTimeString().slice(0, 8);
+      const sDate = act.startDate || dateStr;
+      const sTime = act.startTime || timeStr;
+      const diffMs = Math.max(0, new Date(`${dateStr}T${timeStr}`) - new Date(`${sDate}T${sTime}`));
+      const totalMins = Math.round(diffMs / 60000);
+      const hrs = Math.floor(totalMins / 60);
+      const mins = totalMins % 60;
+      const duration = hrs === 0 ? `${mins} Mins` : mins === 0 ? `${hrs} Hours` : `${hrs} Hours ${mins} Mins`;
+      act.workStatus = 'Completed';
+      act.startDate = sDate;
+      act.startTime = sTime;
+      act.endDate = dateStr;
+      act.endTime = timeStr;
+      act.totalDuration = duration;
+      act.lastUpdatedDate = dateStr;
+      act.lastUpdatedTime = timeStr;
+      act.progressHistory = act.progressHistory || [];
+      act.progressHistory.push({
+        progressId: `PRG-${Date.now()}`,
+        activityId: act.activityId,
+        employeeId: currentUser.employeeId,
+        progressDescription: payload.finalNotes ? `Work Ended: ${payload.finalNotes}` : `Work Ended (${duration})`,
+        updateDate: dateStr,
+        updateTime: timeStr,
+      });
+      saveDb(db);
+      return { success: true, endDate: dateStr, endTime: timeStr, totalDuration: duration };
+    }
+
+    case 'getMomReminders': {
+      const todayStr = new Date().toISOString().slice(0, 10);
+      const empMap = {};
+      db.employees.forEach((e) => { empMap[e.employeeId] = e; });
+      let list = (db.momReminders || []).map((r) => {
+        const diffDays = r.targetDate
+          ? Math.round((new Date(`${r.targetDate}T00:00:00`) - new Date(`${todayStr}T00:00:00`)) / 86400000)
+          : 99;
+        const emp = empMap[r.assignedEmployeeId];
+        return {
+          ...r,
+          assignedEmployeeName: emp ? emp.employeeName : r.assignedEmployeeId,
+          department: emp ? emp.department : '',
+          isOverdue: r.taskStatus !== 'Completed' && diffDays < 0,
+          isApproaching: r.taskStatus !== 'Completed' && diffDays >= 0 && diffDays <= 2,
+        };
+      });
+      if (!isAdmin) {
+        list = list.filter((m) => m.assignedEmployeeId === currentUser.employeeId);
+      } else if (payload.employeeId && payload.employeeId !== 'All') {
+        list = list.filter((m) => m.assignedEmployeeId === payload.employeeId);
+      }
+      return { success: true, reminders: list };
+    }
+
+    case 'addMomReminder': {
+      if (!isAdmin) throw new Error('Forbidden: Only Admin can assign MOM reminders.');
+      const todayStr = new Date().toISOString().slice(0, 10);
+      const rem = {
+        reminderId: `REM-${Date.now().toString().slice(-6)}`,
+        momId: payload.momId || `MOM-${todayStr.replace(/-/g, '')}`,
+        discussionPoint: payload.discussionPoint || payload.actionPoint,
+        actionPoint: payload.actionPoint,
+        assignedBy: payload.assignedBy || currentUser.employeeName,
+        assignedEmployeeId: payload.assignedEmployeeId,
+        assignedDate: todayStr,
+        targetDate: payload.targetDate,
+        acknowledgementStatus: 'Pending',
+        taskStatus: 'Pending',
+      };
+      db.momReminders = db.momReminders || [];
+      db.momReminders.unshift(rem);
+      saveDb(db);
+      return { success: true, reminder: rem };
+    }
+
+    case 'acknowledgeMomReminder': {
+      db.momReminders = db.momReminders || [];
+      const idx = db.momReminders.findIndex((r) => r.reminderId === payload.reminderId);
+      if (idx === -1) throw new Error('MOM Reminder not found.');
+      if (!isAdmin && db.momReminders[idx].assignedEmployeeId !== currentUser.employeeId) {
+        throw new Error('Forbidden');
+      }
+      db.momReminders[idx].acknowledgementStatus = payload.acknowledgementStatus || 'Acknowledged';
+      if (payload.taskStatus) db.momReminders[idx].taskStatus = payload.taskStatus;
+      saveDb(db);
+      return { success: true };
+    }
+
+    case 'getNotifications': {
+      const todayStr = new Date().toISOString().slice(0, 10);
+      const notifications = [];
+      (db.momReminders || []).forEach((r) => {
+        if (!isAdmin && r.assignedEmployeeId !== currentUser.employeeId) return;
+        if (r.taskStatus === 'Completed') return;
+        const diffDays = r.targetDate
+          ? Math.round((new Date(`${r.targetDate}T00:00:00`) - new Date(`${todayStr}T00:00:00`)) / 86400000)
+          : 99;
+        const item = {
+          ...r,
+          isOverdue: diffDays < 0,
+          isApproaching: diffDays >= 0 && diffDays <= 2,
+        };
+        if (item.isOverdue) {
+          notifications.push({
+            id: `NOTIF-OVR-${r.reminderId}`,
+            type: 'overdue',
+            title: 'Overdue MOM Action Point',
+            message: `${r.actionPoint} (Target: ${r.targetDate})`,
+            reminder: item,
+          });
+        } else if (item.isApproaching) {
+          notifications.push({
+            id: `NOTIF-APP-${r.reminderId}`,
+            type: 'approaching',
+            title: 'Upcoming Task Deadline',
+            message: `${r.actionPoint} (Due: ${r.targetDate})`,
+            reminder: item,
+          });
+        }
+        if (r.acknowledgementStatus !== 'Acknowledged') {
+          notifications.push({
+            id: `NOTIF-ACK-${r.reminderId}`,
+            type: 'acknowledgement',
+            title: 'New MOM Action Point Awaiting Acknowledgement',
+            message: r.actionPoint,
+            reminder: item,
+          });
+        }
+      });
+      return { success: true, unreadCount: notifications.length, notifications };
     }
 
     default:

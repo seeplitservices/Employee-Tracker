@@ -13,12 +13,19 @@ import {
   CheckCircle2,
   Clock3,
   AlertTriangle,
+  Play,
+  Square,
+  PenLine,
+  BellRing,
+  X,
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import {
   getTodayDateISO,
   STATUS_OPTIONS,
   PRIORITY_OPTIONS,
+  getCategoriesForDepartment,
+  formatTime12h,
 } from '../constants/workCategories';
 import { exportWorkByStatus } from '../utils/csvExport';
 import StatusBadge from './StatusBadge';
@@ -26,13 +33,33 @@ import DailyWorkFormModal from './DailyWorkFormModal';
 
 export default function EmployeeDashboard({ activeView = 'emp-dashboard' }) {
   const { user, callApi } = useAuth();
+  const categories = getCategoriesForDepartment(user?.department);
+
   const [updates, setUpdates] = useState([]);
   const [todos, setTodos] = useState([]);
+  const [activities, setActivities] = useState([]);
+  const [momReminders, setMomReminders] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [modalOpen, setModalOpen] = useState(false);
   const [statusFilter, setStatusFilter] = useState('All');
   const [dateFilter, setDateFilter] = useState('');
+
+  // MOM Popup state
+  const [momPopupOpen, setMomPopupOpen] = useState(false);
+  const [momPopupDismissed, setMomPopupDismissed] = useState(false);
+
+  // New Activity Form state
+  const [actFormOpen, setActFormOpen] = useState(false);
+  const [actTitle, setActTitle] = useState('');
+  const [actDesc, setActDesc] = useState('');
+  const [actCategory, setActCategory] = useState(categories[0]);
+  const [savingAct, setSavingAct] = useState(false);
+
+  // Update Work modal state
+  const [updateTarget, setUpdateTarget] = useState(null);
+  const [progressText, setProgressText] = useState('');
+  const [savingProgress, setSavingProgress] = useState(false);
 
   // To-Do form state
   const [todoTitle, setTodoTitle] = useState('');
@@ -47,22 +74,116 @@ export default function EmployeeDashboard({ activeView = 'emp-dashboard' }) {
     setLoading(true);
     setError('');
     try {
-      const [updRes, todoRes] = await Promise.all([
+      const [updRes, todoRes, actRes, momRes] = await Promise.all([
         callApi('getDailyUpdates', {}),
         callApi('getTodos', {}),
+        callApi('getActivities', {}),
+        callApi('getMomReminders', {}),
       ]);
       setUpdates(updRes.updates || []);
       setTodos(todoRes.todos || []);
+      setActivities(actRes.activities || []);
+      const rems = momRes.reminders || [];
+      setMomReminders(rems);
+
+      // Show popup automatically if there are unacknowledged, approaching, or overdue reminders
+      const hasAlert = rems.some(
+        (r) =>
+          r.taskStatus !== 'Completed' &&
+          (r.acknowledgementStatus !== 'Acknowledged' || r.isOverdue || r.isApproaching)
+      );
+      if (hasAlert && !momPopupDismissed) {
+        setMomPopupOpen(true);
+      }
     } catch (err) {
       setError(err.message || 'Failed to load your work data.');
     } finally {
       setLoading(false);
     }
-  }, [callApi]);
+  }, [callApi, momPopupDismissed]);
 
   useEffect(() => {
     fetchAll();
   }, [fetchAll]);
+
+  const handleCreateActivity = async (startImmediately) => {
+    if (!actTitle.trim() || !actDesc.trim()) {
+      setError('Work Title and Work Description are required.');
+      return;
+    }
+    setError('');
+    setSavingAct(true);
+    try {
+      await callApi('createActivity', {
+        workTitle: actTitle.trim(),
+        workDescription: actDesc.trim(),
+        workCategory: actCategory,
+        startImmediately,
+      });
+      setActTitle('');
+      setActDesc('');
+      setActFormOpen(false);
+      await fetchAll();
+    } catch (err) {
+      setError(err.message || 'Failed to create activity.');
+    } finally {
+      setSavingAct(false);
+    }
+  };
+
+  const handleStartActivity = async (activityId) => {
+    setError('');
+    try {
+      await callApi('startActivity', { activityId });
+      await fetchAll();
+    } catch (err) {
+      setError(err.message || 'Failed to start activity.');
+    }
+  };
+
+  const handleEndActivity = async (activityId) => {
+    setError('');
+    try {
+      await callApi('endActivity', { activityId });
+      await fetchAll();
+    } catch (err) {
+      setError(err.message || 'Failed to end activity.');
+    }
+  };
+
+  const handleUpdateActivityProgress = async (e) => {
+    e.preventDefault();
+    if (!updateTarget || !progressText.trim()) return;
+    setError('');
+    setSavingProgress(true);
+    try {
+      await callApi('updateActivityProgress', {
+        activityId: updateTarget.activityId,
+        progressDescription: progressText.trim(),
+      });
+      setProgressText('');
+      setUpdateTarget(null);
+      await fetchAll();
+    } catch (err) {
+      setError(err.message || 'Failed to update activity progress.');
+    } finally {
+      setSavingProgress(false);
+    }
+  };
+
+  const handleMomAction = async (reminderId, acknowledgementStatus, taskStatus) => {
+    setError('');
+    try {
+      await callApi('acknowledgeMomReminder', {
+        reminderId,
+        acknowledgementStatus,
+        taskStatus,
+      });
+      await fetchAll();
+    } catch (err) {
+      setError(err.message || 'Failed to update MOM reminder.');
+    }
+  };
 
   const handleAddTodo = async (e) => {
     e.preventDefault();
@@ -109,16 +230,139 @@ export default function EmployeeDashboard({ activeView = 'emp-dashboard' }) {
     }
   };
 
+  const activeMomReminders = momReminders.filter(
+    (r) => r.taskStatus !== 'Completed' || r.acknowledgementStatus !== 'Acknowledged'
+  );
+
   const todaysUpdates = updates.filter((u) => u.submissionDate === today);
   const ongoingUpdates = updates.filter((u) => u.currentStatus === 'In Progress');
   const completedUpdates = updates.filter((u) => u.currentStatus === 'Completed');
   const pendingUpdates = updates.filter((u) => u.currentStatus === 'Pending');
+
+  const ongoingActivities = activities.filter((a) => a.workStatus === 'In Progress');
+  const completedActivities = activities.filter((a) => a.workStatus === 'Completed');
+  const pendingActivities = activities.filter((a) => a.workStatus === 'Pending');
 
   const filteredHistory = updates.filter((u) => {
     if (dateFilter && u.submissionDate !== dateFilter) return false;
     if (statusFilter !== 'All' && u.currentStatus !== statusFilter) return false;
     return true;
   });
+
+  const renderActivityCards = (list, emptyMsg) => {
+    if (loading) {
+      return <div className="text-sm text-slate-500 py-6 text-center">Loading activities...</div>;
+    }
+    if (list.length === 0) {
+      return <div className="text-sm text-slate-500 py-6 text-center">{emptyMsg}</div>;
+    }
+    return (
+      <div className="space-y-4">
+        {list.map((act) => (
+          <div
+            key={act.activityId}
+            className="p-4 sm:p-5 rounded-xl border border-slate-200 bg-slate-50/70 space-y-3"
+          >
+            <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="px-2.5 py-0.5 rounded-md bg-[#0F294A]/10 text-[#0F294A] text-xs font-semibold">
+                  {act.workCategory}
+                </span>
+                <span className="text-xs font-mono text-slate-500">{act.activityId}</span>
+                <StatusBadge status={act.workStatus} />
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                {act.workStatus === 'Pending' && !act.startTime && (
+                  <button
+                    onClick={() => handleStartActivity(act.activityId)}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold"
+                  >
+                    <Play className="w-3.5 h-3.5" />
+                    Start Work
+                  </button>
+                )}
+                {act.workStatus !== 'Completed' && (
+                  <button
+                    onClick={() => {
+                      setUpdateTarget(act);
+                      setProgressText('');
+                    }}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#0F294A] hover:bg-[#163A66] text-white text-xs font-semibold"
+                  >
+                    <PenLine className="w-3.5 h-3.5" />
+                    Update Work
+                  </button>
+                )}
+                {act.workStatus === 'In Progress' && (
+                  <button
+                    onClick={() => handleEndActivity(act.activityId)}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold"
+                  >
+                    <Square className="w-3.5 h-3.5" />
+                    End Work
+                  </button>
+                )}
+              </div>
+            </div>
+
+            <div>
+              <h3 className="text-sm font-bold text-slate-900">{act.workTitle}</h3>
+              <p className="text-xs text-slate-600 mt-0.5">{act.workDescription}</p>
+            </div>
+
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 p-3 rounded-lg bg-white border border-slate-200 text-xs">
+              <div>
+                <div className="text-slate-400">Started</div>
+                <div className="font-semibold text-slate-800">
+                  {act.startDate ? `${act.startDate} ${formatTime12h(act.startTime)}` : 'Not started'}
+                </div>
+              </div>
+              <div>
+                <div className="text-slate-400">Last Updated</div>
+                <div className="font-semibold text-slate-800">
+                  {act.lastUpdatedDate
+                    ? `${act.lastUpdatedDate} ${formatTime12h(act.lastUpdatedTime)}`
+                    : '—'}
+                </div>
+              </div>
+              <div>
+                <div className="text-slate-400">Ended</div>
+                <div className="font-semibold text-slate-800">
+                  {act.endDate ? `${act.endDate} ${formatTime12h(act.endTime)}` : '—'}
+                </div>
+              </div>
+              <div>
+                <div className="text-slate-400">Total Duration</div>
+                <div className="font-bold text-[#0F294A]">
+                  {act.totalDuration || (act.workStatus === 'In Progress' ? 'Running...' : '—')}
+                </div>
+              </div>
+            </div>
+
+            {/* Timestamped Progress History */}
+            {act.progressHistory && act.progressHistory.length > 0 && (
+              <div className="pt-1">
+                <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-500 mb-1.5">
+                  Activity Timeline
+                </div>
+                <div className="space-y-1 border-l-2 border-[#0F294A]/25 pl-3">
+                  {act.progressHistory.map((p) => (
+                    <div key={p.progressId} className="text-xs flex flex-wrap items-baseline gap-2">
+                      <span className="font-mono text-[11px] font-semibold text-[#0F294A]">
+                        {p.updateDate} {formatTime12h(p.updateTime)}
+                      </span>
+                      <span className="text-slate-700">{p.progressDescription}</span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+          </div>
+        ))}
+      </div>
+    );
+  };
 
   const renderUpdateCards = (list, emptyMessage) => {
     if (loading) {
@@ -141,7 +385,7 @@ export default function EmployeeDashboard({ activeView = 'emp-dashboard' }) {
                 </span>
                 <span className="text-xs text-slate-500 flex items-center gap-1">
                   <Clock className="w-3.5 h-3.5" />
-                  {item.submissionDate} • {item.submissionTime}
+                  {item.submissionDate} • {formatTime12h(item.submissionTime)}
                 </span>
               </div>
               <StatusBadge status={item.currentStatus} />
@@ -188,7 +432,7 @@ export default function EmployeeDashboard({ activeView = 'emp-dashboard' }) {
 
   return (
     <div className="space-y-6">
-      {/* Employee Header Card & Prominent Submit Button */}
+      {/* Employee Header Card & Action Buttons */}
       <div className="bg-white rounded-2xl border border-slate-200 p-5 sm:p-6 shadow-sm flex flex-col md:flex-row md:items-center md:justify-between gap-5">
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 flex-1">
           <div className="flex items-start gap-2.5">
@@ -221,13 +465,22 @@ export default function EmployeeDashboard({ activeView = 'emp-dashboard' }) {
           </div>
         </div>
 
-        <button
-          onClick={() => setModalOpen(true)}
-          className="inline-flex items-center justify-center gap-2 px-5 py-3 rounded-xl bg-[#0F294A] hover:bg-[#163A66] text-white font-semibold text-sm shadow-md transition-all shrink-0 cursor-pointer"
-        >
-          <PlusCircle className="w-5 h-5" />
-          Submit Daily Work
-        </button>
+        <div className="flex flex-wrap gap-2.5 shrink-0">
+          <button
+            onClick={() => setActFormOpen(true)}
+            className="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white font-semibold text-sm shadow-sm cursor-pointer"
+          >
+            <Play className="w-4 h-4" />
+            Add / Start Activity
+          </button>
+          <button
+            onClick={() => setModalOpen(true)}
+            className="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-[#0F294A] hover:bg-[#163A66] text-white font-semibold text-sm shadow-sm cursor-pointer"
+          >
+            <PlusCircle className="w-4 h-4" />
+            Submit Daily Work
+          </button>
+        </div>
       </div>
 
       {error && (
@@ -236,29 +489,114 @@ export default function EmployeeDashboard({ activeView = 'emp-dashboard' }) {
         </div>
       )}
 
+      {/* Active MOM Reminders Banner (visible until acknowledged & completed) */}
+      {activeView === 'emp-dashboard' && activeMomReminders.length > 0 && (
+        <section className="bg-amber-50/80 rounded-2xl border border-amber-200 p-5 space-y-3">
+          <div className="flex items-center justify-between gap-2">
+            <h2 className="text-sm font-bold text-amber-950 flex items-center gap-2">
+              <BellRing className="w-4 h-4 text-amber-700" />
+              MOM Action Point Reminders ({activeMomReminders.length})
+            </h2>
+          </div>
+          <div className="space-y-3">
+            {activeMomReminders.map((rem) => (
+              <div
+                key={rem.reminderId}
+                className={`p-4 rounded-xl border bg-white space-y-2 ${
+                  rem.isOverdue
+                    ? 'border-rose-300 ring-1 ring-rose-200'
+                    : rem.isApproaching
+                    ? 'border-amber-300'
+                    : 'border-slate-200'
+                }`}
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="text-xs font-mono font-semibold text-[#0F294A]">
+                      {rem.momId}
+                    </span>
+                    {rem.isOverdue && (
+                      <span className="px-2 py-0.5 rounded-full bg-rose-100 text-rose-800 text-[11px] font-bold">
+                        OVERDUE
+                      </span>
+                    )}
+                    {!rem.isOverdue && rem.isApproaching && (
+                      <span className="px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 text-[11px] font-bold">
+                        DEADLINE APPROACHING
+                      </span>
+                    )}
+                    <span className="px-2 py-0.5 rounded-full bg-slate-100 text-slate-700 text-[11px] font-medium">
+                      Ack: {rem.acknowledgementStatus}
+                    </span>
+                  </div>
+                  <span className="text-xs font-semibold text-slate-700">
+                    Target Date: {rem.targetDate || '—'}
+                  </span>
+                </div>
+
+                <div className="text-xs text-slate-500">
+                  <span className="font-semibold text-slate-700">MOM Discussion:</span>{' '}
+                  {rem.discussionPoint}
+                </div>
+                <div className="text-sm font-bold text-slate-900">{rem.actionPoint}</div>
+                <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                  <span className="text-xs text-slate-500">
+                    Assigned By: <span className="font-semibold text-slate-700">{rem.assignedBy}</span>
+                  </span>
+                  <div className="flex flex-wrap gap-2">
+                    {rem.acknowledgementStatus !== 'Acknowledged' && (
+                      <button
+                        onClick={() =>
+                          handleMomAction(rem.reminderId, 'Acknowledged', rem.taskStatus)
+                        }
+                        className="px-3 py-1.5 rounded-lg bg-[#0F294A] hover:bg-[#163A66] text-white text-xs font-semibold"
+                      >
+                        Acknowledge
+                      </button>
+                    )}
+                    {rem.taskStatus !== 'Completed' && (
+                      <button
+                        onClick={() =>
+                          handleMomAction(rem.reminderId, 'Acknowledged', 'Completed')
+                        }
+                        className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold"
+                      >
+                        Mark Completed
+                      </button>
+                    )}
+                  </div>
+                </div>
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
+
       {/* Personal Summary KPIs on My Dashboard */}
       {activeView === 'emp-dashboard' && (
         <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
           <div className="bg-white rounded-xl border border-slate-200 p-4 shadow-sm">
             <div className="flex items-center justify-between text-xs font-medium text-slate-500">
-              <span>Completed Work</span>
-              <CheckCircle2 className="w-4 h-4 text-emerald-600" />
-            </div>
-            <div className="mt-2 text-2xl font-bold text-slate-900">{completedUpdates.length}</div>
-          </div>
-          <div className="bg-white rounded-xl border border-slate-200 p-4 shadow-sm">
-            <div className="flex items-center justify-between text-xs font-medium text-slate-500">
-              <span>Ongoing Work</span>
+              <span>Ongoing Activities</span>
               <Clock3 className="w-4 h-4 text-amber-600" />
             </div>
-            <div className="mt-2 text-2xl font-bold text-slate-900">{ongoingUpdates.length}</div>
+            <div className="mt-2 text-2xl font-bold text-slate-900">{ongoingActivities.length}</div>
           </div>
           <div className="bg-white rounded-xl border border-slate-200 p-4 shadow-sm">
             <div className="flex items-center justify-between text-xs font-medium text-slate-500">
-              <span>Pending Work</span>
+              <span>Completed Activities</span>
+              <CheckCircle2 className="w-4 h-4 text-emerald-600" />
+            </div>
+            <div className="mt-2 text-2xl font-bold text-slate-900">
+              {completedActivities.length}
+            </div>
+          </div>
+          <div className="bg-white rounded-xl border border-slate-200 p-4 shadow-sm">
+            <div className="flex items-center justify-between text-xs font-medium text-slate-500">
+              <span>Pending Activities</span>
               <AlertTriangle className="w-4 h-4 text-rose-600" />
             </div>
-            <div className="mt-2 text-2xl font-bold text-slate-900">{pendingUpdates.length}</div>
+            <div className="mt-2 text-2xl font-bold text-slate-900">{pendingActivities.length}</div>
           </div>
           <div className="bg-white rounded-xl border border-slate-200 p-4 shadow-sm">
             <div className="flex items-center justify-between text-xs font-medium text-slate-500">
@@ -268,6 +606,44 @@ export default function EmployeeDashboard({ activeView = 'emp-dashboard' }) {
             <div className="mt-2 text-2xl font-bold text-slate-900">{todos.length}</div>
           </div>
         </div>
+      )}
+
+      {/* Daily Work Activities (Time-Tracked) on Dashboard & Daily Work Updates */}
+      {(activeView === 'emp-dashboard' || activeView === 'emp-updates') && (
+        <section className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
+          <div className="px-6 py-4 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h2 className="text-base font-bold text-[#0F294A]">
+                My Daily Work Activities ({activities.length})
+              </h2>
+              <p className="text-xs text-slate-500">
+                Automatic IST time tracking — Start, Update, and End multiple activities independently
+              </p>
+            </div>
+            <div className="flex gap-2">
+              <button
+                onClick={() => setActFormOpen(true)}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-700 text-white text-xs font-semibold hover:bg-emerald-800"
+              >
+                <Play className="w-3.5 h-3.5" />
+                New Activity
+              </button>
+              <button
+                onClick={fetchAll}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 text-xs font-medium text-slate-600 hover:bg-slate-50"
+              >
+                <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
+                Refresh
+              </button>
+            </div>
+          </div>
+          <div className="p-6">
+            {renderActivityCards(
+              activities,
+              'No timed activities yet. Click "New Activity" to start tracking work.'
+            )}
+          </div>
+        </section>
       )}
 
       {/* Personal Report Downloads Bar */}
@@ -433,28 +809,19 @@ export default function EmployeeDashboard({ activeView = 'emp-dashboard' }) {
         </div>
       )}
 
-      {/* VIEW: Today's Daily Work Updates (on My Dashboard & Daily Work Updates) */}
+      {/* VIEW: Today's Daily Work Updates */}
       {(activeView === 'emp-dashboard' || activeView === 'emp-updates') && (
         <section className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
-          <div className="px-6 py-4 border-b border-slate-200 flex items-center justify-between">
-            <div>
-              <h2 className="text-base font-bold text-[#0F294A]">
-                Today&apos;s Work Updates ({todaysUpdates.length})
-              </h2>
-              <p className="text-xs text-slate-500">Entries submitted for {today}</p>
-            </div>
-            <button
-              onClick={fetchAll}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 text-xs font-medium text-slate-600 hover:bg-slate-50"
-            >
-              <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
-              Refresh
-            </button>
+          <div className="px-6 py-4 border-b border-slate-200">
+            <h2 className="text-base font-bold text-[#0F294A]">
+              Today&apos;s Daily Work Submissions ({todaysUpdates.length})
+            </h2>
+            <p className="text-xs text-slate-500">Entries submitted for {today}</p>
           </div>
           <div className="p-6">
             {renderUpdateCards(
               todaysUpdates,
-              "You haven't submitted any work updates today. Click 'Submit Daily Work' to add one."
+              "You haven't submitted any daily work summaries today."
             )}
           </div>
         </section>
@@ -462,52 +829,90 @@ export default function EmployeeDashboard({ activeView = 'emp-dashboard' }) {
 
       {/* VIEW: Ongoing Work */}
       {activeView === 'emp-ongoing' && (
-        <section className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
-          <div className="px-6 py-4 border-b border-slate-200">
-            <h2 className="text-base font-bold text-[#0F294A]">
-              My Ongoing Work ({ongoingUpdates.length})
-            </h2>
-          </div>
-          <div className="p-6">
-            {renderUpdateCards(ongoingUpdates, 'No ongoing work items found.')}
-          </div>
-        </section>
+        <div className="space-y-6">
+          <section className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
+            <div className="px-6 py-4 border-b border-slate-200">
+              <h2 className="text-base font-bold text-[#0F294A]">
+                Ongoing Timed Activities ({ongoingActivities.length})
+              </h2>
+            </div>
+            <div className="p-6">
+              {renderActivityCards(ongoingActivities, 'No ongoing timed activities.')}
+            </div>
+          </section>
+          <section className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
+            <div className="px-6 py-4 border-b border-slate-200">
+              <h2 className="text-base font-bold text-[#0F294A]">
+                Ongoing Work Updates ({ongoingUpdates.length})
+              </h2>
+            </div>
+            <div className="p-6">
+              {renderUpdateCards(ongoingUpdates, 'No ongoing work updates found.')}
+            </div>
+          </section>
+        </div>
       )}
 
       {/* VIEW: Completed Work */}
       {activeView === 'emp-completed' && (
-        <section className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
-          <div className="px-6 py-4 border-b border-slate-200">
-            <h2 className="text-base font-bold text-[#0F294A]">
-              My Completed Work ({completedUpdates.length})
-            </h2>
-          </div>
-          <div className="p-6">
-            {renderUpdateCards(completedUpdates, 'No completed work items found.')}
-          </div>
-        </section>
+        <div className="space-y-6">
+          <section className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
+            <div className="px-6 py-4 border-b border-slate-200">
+              <h2 className="text-base font-bold text-[#0F294A]">
+                Completed Timed Activities ({completedActivities.length})
+              </h2>
+            </div>
+            <div className="p-6">
+              {renderActivityCards(completedActivities, 'No completed timed activities.')}
+            </div>
+          </section>
+          <section className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
+            <div className="px-6 py-4 border-b border-slate-200">
+              <h2 className="text-base font-bold text-[#0F294A]">
+                Completed Work Updates ({completedUpdates.length})
+              </h2>
+            </div>
+            <div className="p-6">
+              {renderUpdateCards(completedUpdates, 'No completed work updates found.')}
+            </div>
+          </section>
+        </div>
       )}
 
       {/* VIEW: Pending Work */}
       {activeView === 'emp-pending' && (
-        <section className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
-          <div className="px-6 py-4 border-b border-slate-200">
-            <h2 className="text-base font-bold text-[#0F294A]">
-              My Pending Work ({pendingUpdates.length})
-            </h2>
-          </div>
-          <div className="p-6">
-            {renderUpdateCards(pendingUpdates, 'No pending work items found.')}
-          </div>
-        </section>
+        <div className="space-y-6">
+          <section className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
+            <div className="px-6 py-4 border-b border-slate-200">
+              <h2 className="text-base font-bold text-[#0F294A]">
+                Pending Timed Activities ({pendingActivities.length})
+              </h2>
+            </div>
+            <div className="p-6">
+              {renderActivityCards(pendingActivities, 'No pending timed activities.')}
+            </div>
+          </section>
+          <section className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
+            <div className="px-6 py-4 border-b border-slate-200">
+              <h2 className="text-base font-bold text-[#0F294A]">
+                Pending Work Updates ({pendingUpdates.length})
+              </h2>
+            </div>
+            <div className="p-6">
+              {renderUpdateCards(pendingUpdates, 'No pending work updates found.')}
+            </div>
+          </section>
+        </div>
       )}
 
-      {/* VIEW: My Work History (also shown below on emp-dashboard) */}
+      {/* VIEW: My Work History */}
       {(activeView === 'emp-dashboard' || activeView === 'emp-history') && (
         <section className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
           <div className="px-6 py-4 border-b border-slate-200 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
             <div>
-              <h2 className="text-base font-bold text-[#0F294A]">My Work History ({filteredHistory.length})</h2>
+              <h2 className="text-base font-bold text-[#0F294A]">
+                My Work History ({filteredHistory.length})
+              </h2>
               <p className="text-xs text-slate-500">Your personal daily work submissions</p>
             </div>
             <div className="flex flex-wrap items-center gap-2">
@@ -567,7 +972,7 @@ export default function EmployeeDashboard({ activeView = 'emp-dashboard' }) {
                     <tr key={item.submissionId} className="hover:bg-slate-50/80 align-top">
                       <td className="py-3.5 px-4 whitespace-nowrap text-xs font-medium text-slate-700">
                         <div>{item.submissionDate}</div>
-                        <div className="text-slate-400">{item.submissionTime}</div>
+                        <div className="text-slate-400">{formatTime12h(item.submissionTime)}</div>
                       </td>
                       <td className="py-3.5 px-4 whitespace-nowrap">
                         <span className="px-2 py-0.5 rounded bg-slate-100 text-slate-700 text-xs font-medium">
@@ -603,6 +1008,222 @@ export default function EmployeeDashboard({ activeView = 'emp-dashboard' }) {
             </table>
           </div>
         </section>
+      )}
+
+      {/* New Activity Modal */}
+      {actFormOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60">
+          <div className="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-lg overflow-hidden animate-fade-in">
+            <div className="px-6 py-4 bg-[#0F294A] text-white flex items-center justify-between">
+              <div>
+                <h3 className="text-base font-bold">New Work Activity</h3>
+                <p className="text-xs text-blue-200">
+                  Start time is recorded automatically in IST
+                </p>
+              </div>
+              <button
+                onClick={() => setActFormOpen(false)}
+                className="p-1 rounded-lg text-blue-200 hover:text-white"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+            <div className="p-6 space-y-4 text-sm">
+              <div>
+                <label className="block text-xs font-semibold text-slate-600 mb-1">
+                  Work Title *
+                </label>
+                <input
+                  type="text"
+                  value={actTitle}
+                  onChange={(e) => setActTitle(e.target.value)}
+                  placeholder="e.g. BOQ Preparation"
+                  className="w-full px-3 py-2 rounded-lg border border-slate-300"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-slate-600 mb-1">
+                  Work Category *
+                </label>
+                <select
+                  value={actCategory}
+                  onChange={(e) => setActCategory(e.target.value)}
+                  className="w-full px-3 py-2 rounded-lg border border-slate-300 bg-white"
+                >
+                  {categories.map((c) => (
+                    <option key={c} value={c}>
+                      {c}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-slate-600 mb-1">
+                  Work Description *
+                </label>
+                <textarea
+                  rows={3}
+                  value={actDesc}
+                  onChange={(e) => setActDesc(e.target.value)}
+                  placeholder="Describe the activity you are starting..."
+                  className="w-full px-3 py-2 rounded-lg border border-slate-300"
+                />
+              </div>
+              <div className="pt-2 flex flex-wrap justify-end gap-2 border-t border-slate-200">
+                <button
+                  type="button"
+                  onClick={() => setActFormOpen(false)}
+                  className="px-4 py-2 rounded-lg border border-slate-300 text-slate-700 text-xs font-semibold"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  disabled={savingAct}
+                  onClick={() => handleCreateActivity(false)}
+                  className="px-4 py-2 rounded-lg border border-[#0F294A] text-[#0F294A] text-xs font-semibold hover:bg-slate-50"
+                >
+                  Save as Pending
+                </button>
+                <button
+                  type="button"
+                  disabled={savingAct}
+                  onClick={() => handleCreateActivity(true)}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-semibold"
+                >
+                  <Play className="w-3.5 h-3.5" />
+                  {savingAct ? 'Starting...' : 'Start Work Now'}
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Update Work Progress Modal */}
+      {updateTarget && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60">
+          <div className="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-md overflow-hidden animate-fade-in">
+            <div className="px-6 py-4 bg-[#0F294A] text-white flex items-center justify-between">
+              <div>
+                <h3 className="text-base font-bold">Update Work Progress</h3>
+                <p className="text-xs text-blue-200 truncate">{updateTarget.workTitle}</p>
+              </div>
+              <button
+                onClick={() => setUpdateTarget(null)}
+                className="p-1 rounded-lg text-blue-200 hover:text-white"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+            <form onSubmit={handleUpdateActivityProgress} className="p-6 space-y-4 text-sm">
+              <div>
+                <label className="block text-xs font-semibold text-slate-600 mb-1">
+                  Latest Progress Description *
+                </label>
+                <textarea
+                  rows={3}
+                  required
+                  value={progressText}
+                  onChange={(e) => setProgressText(e.target.value)}
+                  placeholder="Enter what you have completed so far (timestamp recorded automatically)..."
+                  className="w-full px-3 py-2 rounded-lg border border-slate-300"
+                />
+              </div>
+              <div className="flex justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setUpdateTarget(null)}
+                  className="px-4 py-2 rounded-lg border border-slate-300 text-slate-700 text-xs font-semibold"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={savingProgress}
+                  className="px-4 py-2 rounded-lg bg-[#0F294A] hover:bg-[#163A66] text-white text-xs font-semibold"
+                >
+                  {savingProgress ? 'Saving...' : 'Save Update'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* MOM Notification Popup Modal */}
+      {momPopupOpen && activeMomReminders.length > 0 && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60">
+          <div className="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-lg overflow-hidden animate-fade-in">
+            <div className="px-6 py-4 bg-[#0F294A] text-white flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <BellRing className="w-5 h-5 text-amber-300" />
+                <div>
+                  <h3 className="text-base font-bold">MOM Action Point Reminders</h3>
+                  <p className="text-xs text-blue-200">
+                    You have {activeMomReminders.length} assigned meeting action item(s)
+                  </p>
+                </div>
+              </div>
+              <button
+                onClick={() => {
+                  setMomPopupOpen(false);
+                  setMomPopupDismissed(true);
+                }}
+                className="p-1 rounded-lg text-blue-200 hover:text-white"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+            <div className="p-5 max-h-[65vh] overflow-y-auto space-y-3">
+              {activeMomReminders.map((rem) => (
+                <div
+                  key={rem.reminderId}
+                  className={`p-3.5 rounded-xl border text-xs space-y-1.5 ${
+                    rem.isOverdue
+                      ? 'bg-rose-50 border-rose-200'
+                      : rem.isApproaching
+                      ? 'bg-amber-50 border-amber-200'
+                      : 'bg-slate-50 border-slate-200'
+                  }`}
+                >
+                  <div className="flex items-center justify-between">
+                    <span className="font-mono font-bold text-[#0F294A]">{rem.momId}</span>
+                    <span className="font-semibold text-slate-700">
+                      Target: {rem.targetDate || '—'}
+                    </span>
+                  </div>
+                  <div className="text-slate-600">Discussion: {rem.discussionPoint}</div>
+                  <div className="font-bold text-slate-900 text-sm">{rem.actionPoint}</div>
+                  <div className="flex items-center justify-between pt-1">
+                    <span className="text-slate-500">Assigned By: {rem.assignedBy}</span>
+                    {rem.acknowledgementStatus !== 'Acknowledged' && (
+                      <button
+                        onClick={() =>
+                          handleMomAction(rem.reminderId, 'Acknowledged', rem.taskStatus)
+                        }
+                        className="px-3 py-1 rounded-lg bg-[#0F294A] text-white font-semibold"
+                      >
+                        Acknowledge
+                      </button>
+                    )}
+                  </div>
+                </div>
+              ))}
+            </div>
+            <div className="px-5 py-3 bg-slate-50 border-t border-slate-200 flex justify-end">
+              <button
+                onClick={() => {
+                  setMomPopupOpen(false);
+                  setMomPopupDismissed(true);
+                }}
+                className="px-4 py-2 rounded-lg bg-[#0F294A] text-white text-xs font-semibold"
+              >
+                Close
+              </button>
+            </div>
+          </div>
+        </div>
       )}
 
       <DailyWorkFormModal

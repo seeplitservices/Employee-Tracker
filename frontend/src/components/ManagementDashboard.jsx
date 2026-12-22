@@ -13,9 +13,11 @@ import {
   History,
   X,
   ListTodo,
+  BellRing,
+  PlusCircle,
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
-import { getTodayDateISO, STATUS_OPTIONS } from '../constants/workCategories';
+import { getTodayDateISO, STATUS_OPTIONS, formatTime12h } from '../constants/workCategories';
 import { exportWorkByStatus } from '../utils/csvExport';
 import StatusBadge from './StatusBadge';
 import ReportDetailModal from './ReportDetailModal';
@@ -36,10 +38,22 @@ export default function ManagementDashboard({ activeView = 'admin-dashboard' }) 
   const [updates, setUpdates] = useState([]);
   const [allUpdatesForDept, setAllUpdatesForDept] = useState([]);
   const [todos, setTodos] = useState([]);
+  const [activities, setActivities] = useState([]);
+  const [momReminders, setMomReminders] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [activeReport, setActiveReport] = useState(null);
   const [historyEmployee, setHistoryEmployee] = useState(null);
+  const [activeTimeline, setActiveTimeline] = useState(null);
+  const [momModalOpen, setMomModalOpen] = useState(false);
+  const [momForm, setMomForm] = useState({
+    momId: '',
+    discussionPoint: '',
+    actionPoint: '',
+    assignedEmployeeId: '',
+    targetDate: getTodayDateISO(),
+  });
+  const [savingMom, setSavingMom] = useState(false);
 
   // Sync status filter with sidebar view
   useEffect(() => {
@@ -60,7 +74,7 @@ export default function ManagementDashboard({ activeView = 'admin-dashboard' }) 
     setError('');
     try {
       const targetDate = selectedDate || getTodayDateISO();
-      const [sumRes, deptRes, empRes, updRes, allUpdRes, todoRes] = await Promise.all([
+      const [sumRes, deptRes, empRes, updRes, allUpdRes, todoRes, actRes, momRes] = await Promise.all([
         callApi('getDashboardSummary', {
           date: targetDate,
           department: selectedDept,
@@ -80,6 +94,15 @@ export default function ManagementDashboard({ activeView = 'admin-dashboard' }) 
           department: selectedDept,
           employeeId: selectedEmp,
         }),
+        callApi('getActivities', {
+          date: selectedDate,
+          department: selectedDept,
+          employeeId: selectedEmp,
+          status: selectedStatus,
+        }),
+        callApi('getMomReminders', {
+          employeeId: selectedEmp,
+        }),
       ]);
 
       setSummary(sumRes.summary);
@@ -88,6 +111,8 @@ export default function ManagementDashboard({ activeView = 'admin-dashboard' }) 
       setUpdates(updRes.updates || []);
       setAllUpdatesForDept(allUpdRes.updates || []);
       setTodos(todoRes.todos || []);
+      setActivities(actRes.activities || []);
+      setMomReminders(momRes.reminders || []);
     } catch (err) {
       setError(err.message || 'Failed to load dashboard data.');
     } finally {
@@ -111,6 +136,28 @@ export default function ManagementDashboard({ activeView = 'admin-dashboard' }) 
         ? { ...prev, managementComments: newComments }
         : prev
     );
+  };
+
+  const handleAssignMom = async (e) => {
+    e.preventDefault();
+    setError('');
+    setSavingMom(true);
+    try {
+      await callApi('addMomReminder', momForm);
+      setMomModalOpen(false);
+      setMomForm({
+        momId: '',
+        discussionPoint: '',
+        actionPoint: '',
+        assignedEmployeeId: '',
+        targetDate: getTodayDateISO(),
+      });
+      await loadData();
+    } catch (err) {
+      setError(err.message || 'Failed to assign MOM reminder.');
+    } finally {
+      setSavingMom(false);
+    }
   };
 
   // Department-wise employee breakdown when a department is selected
@@ -760,6 +807,311 @@ export default function ManagementDashboard({ activeView = 'admin-dashboard' }) 
         onClose={() => setActiveReport(null)}
         onCommentAdded={handleCommentAdded}
       />
+
+      {/* Employee Timed Activities & Duration Monitoring */}
+      {(activeView === 'admin-dashboard' ||
+        activeView === 'admin-ongoing' ||
+        activeView === 'admin-completed' ||
+        activeView === 'admin-pending') && (
+        <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
+          <div className="px-6 py-4 border-b border-slate-200 flex items-center justify-between">
+            <div>
+              <h3 className="text-base font-bold text-[#0F294A]">
+                Employee Timed Work Activities ({activities.length})
+              </h3>
+              <p className="text-xs text-slate-500">
+                Automatic IST start, update, end timestamps and total duration
+              </p>
+            </div>
+          </div>
+          <div className="overflow-x-auto">
+            <table className="w-full text-left border-collapse text-xs">
+              <thead>
+                <tr className="bg-slate-50 border-b border-slate-200 uppercase tracking-wider text-slate-500">
+                  <th className="py-3 px-4 font-semibold">Employee</th>
+                  <th className="py-3 px-4 font-semibold">Department</th>
+                  <th className="py-3 px-4 font-semibold">Work Title &amp; Description</th>
+                  <th className="py-3 px-4 font-semibold">Start</th>
+                  <th className="py-3 px-4 font-semibold">End</th>
+                  <th className="py-3 px-4 font-semibold">Last Updated</th>
+                  <th className="py-3 px-4 font-semibold">Duration</th>
+                  <th className="py-3 px-4 font-semibold">Status</th>
+                  <th className="py-3 px-4 font-semibold text-right">Timeline</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {activities.length === 0 ? (
+                  <tr>
+                    <td colSpan={9} className="py-6 text-center text-slate-500">
+                      No timed activities match the selected filters.
+                    </td>
+                  </tr>
+                ) : (
+                  activities.map((a) => (
+                    <tr key={a.activityId} className="hover:bg-slate-50">
+                      <td className="py-3 px-4 whitespace-nowrap">
+                        <div className="font-semibold text-slate-900">{a.employeeName}</div>
+                        <div className="text-[11px] text-slate-500">{a.employeeId}</div>
+                      </td>
+                      <td className="py-3 px-4 whitespace-nowrap text-slate-700">{a.department}</td>
+                      <td className="py-3 px-4 max-w-xs">
+                        <div className="font-semibold text-slate-900">{a.workTitle}</div>
+                        <div className="text-slate-500 line-clamp-1">{a.workDescription}</div>
+                      </td>
+                      <td className="py-3 px-4 whitespace-nowrap text-slate-700">
+                        {a.startDate ? `${a.startDate} ${formatTime12h(a.startTime)}` : '—'}
+                      </td>
+                      <td className="py-3 px-4 whitespace-nowrap text-slate-700">
+                        {a.endDate ? `${a.endDate} ${formatTime12h(a.endTime)}` : '—'}
+                      </td>
+                      <td className="py-3 px-4 whitespace-nowrap text-slate-700">
+                        {a.lastUpdatedDate
+                          ? `${a.lastUpdatedDate} ${formatTime12h(a.lastUpdatedTime)}`
+                          : '—'}
+                      </td>
+                      <td className="py-3 px-4 whitespace-nowrap font-bold text-[#0F294A]">
+                        {a.totalDuration || (a.workStatus === 'In Progress' ? 'Running' : '—')}
+                      </td>
+                      <td className="py-3 px-4 whitespace-nowrap">
+                        <StatusBadge status={a.workStatus} />
+                      </td>
+                      <td className="py-3 px-4 text-right whitespace-nowrap">
+                        <button
+                          onClick={() => setActiveTimeline(a)}
+                          className="px-2.5 py-1 rounded-lg bg-[#0F294A]/10 hover:bg-[#0F294A] text-[#0F294A] hover:text-white font-semibold transition-colors"
+                        >
+                          Timeline ({a.progressHistory?.length || 0})
+                        </button>
+                      </td>
+                    </tr>
+                  ))
+                )}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+
+      {/* MOM Reminders & Acknowledgement Status */}
+      {activeView === 'admin-dashboard' && (
+        <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
+          <div className="px-6 py-4 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h3 className="text-base font-bold text-[#0F294A] flex items-center gap-2">
+                <BellRing className="w-4 h-4" />
+                MOM Reminders &amp; Acknowledgement Status ({momReminders.length})
+              </h3>
+              <p className="text-xs text-slate-500">
+                Track meeting action points assigned to employees and their acknowledgement status
+              </p>
+            </div>
+            <button
+              onClick={() => {
+                const firstEmp = employees.find((e) => e.role !== 'Admin');
+                setMomForm((f) => ({ ...f, assignedEmployeeId: firstEmp?.employeeId || '' }));
+                setMomModalOpen(true);
+              }}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-[#0F294A] hover:bg-[#163A66] text-white text-xs font-semibold"
+            >
+              <PlusCircle className="w-4 h-4" />
+              Assign MOM Action Point
+            </button>
+          </div>
+          <div className="overflow-x-auto">
+            <table className="w-full text-left border-collapse text-xs">
+              <thead>
+                <tr className="bg-slate-50 border-b border-slate-200 uppercase tracking-wider text-slate-500">
+                  <th className="py-3 px-4 font-semibold">MOM ID</th>
+                  <th className="py-3 px-4 font-semibold">Assigned To</th>
+                  <th className="py-3 px-4 font-semibold">Discussion &amp; Action Point</th>
+                  <th className="py-3 px-4 font-semibold">Target Date</th>
+                  <th className="py-3 px-4 font-semibold">Acknowledgement</th>
+                  <th className="py-3 px-4 font-semibold">Task Status</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {momReminders.length === 0 ? (
+                  <tr>
+                    <td colSpan={6} className="py-6 text-center text-slate-500">
+                      No MOM reminders assigned yet.
+                    </td>
+                  </tr>
+                ) : (
+                  momReminders.map((m) => (
+                    <tr key={m.reminderId} className="hover:bg-slate-50">
+                      <td className="py-3 px-4 font-mono text-slate-700 whitespace-nowrap">{m.momId}</td>
+                      <td className="py-3 px-4 whitespace-nowrap">
+                        <div className="font-semibold text-slate-900">{m.assignedEmployeeName}</div>
+                        <div className="text-[11px] text-slate-500">{m.department || m.assignedEmployeeId}</div>
+                      </td>
+                      <td className="py-3 px-4 max-w-sm">
+                        <div className="font-semibold text-slate-900">{m.actionPoint}</div>
+                        <div className="text-slate-500 mt-0.5">{m.discussionPoint}</div>
+                      </td>
+                      <td className="py-3 px-4 whitespace-nowrap">
+                        <span className={m.isOverdue ? 'text-rose-700 font-bold' : 'text-slate-700'}>
+                          {m.targetDate}
+                        </span>
+                        {m.isOverdue && (
+                          <span className="ml-1.5 px-1.5 py-0.5 rounded bg-rose-100 text-rose-800 text-[10px] font-bold">
+                            OVERDUE
+                          </span>
+                        )}
+                      </td>
+                      <td className="py-3 px-4 whitespace-nowrap">
+                        <span
+                          className={`px-2 py-0.5 rounded-full text-[11px] font-semibold ${
+                            m.acknowledgementStatus === 'Acknowledged'
+                              ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                              : 'bg-amber-50 text-amber-700 border border-amber-200'
+                          }`}
+                        >
+                          {m.acknowledgementStatus}
+                        </span>
+                      </td>
+                      <td className="py-3 px-4 whitespace-nowrap">
+                        <StatusBadge status={m.taskStatus} />
+                      </td>
+                    </tr>
+                  ))
+                )}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+
+      {/* Activity Timeline Modal */}
+      {activeTimeline && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60">
+          <div className="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-lg overflow-hidden animate-fade-in">
+            <div className="px-6 py-4 bg-[#0F294A] text-white flex items-center justify-between">
+              <div>
+                <h3 className="text-base font-bold">{activeTimeline.workTitle}</h3>
+                <p className="text-xs text-blue-200">
+                  {activeTimeline.employeeName} • {activeTimeline.totalDuration || activeTimeline.workStatus}
+                </p>
+              </div>
+              <button
+                onClick={() => setActiveTimeline(null)}
+                className="p-1 rounded-lg text-blue-200 hover:text-white"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+            <div className="p-6 max-h-[65vh] overflow-y-auto space-y-2.5">
+              {(activeTimeline.progressHistory || []).length === 0 ? (
+                <p className="text-xs text-slate-500 text-center py-4">No progress updates yet.</p>
+              ) : (
+                activeTimeline.progressHistory.map((p) => (
+                  <div key={p.progressId} className="p-3 rounded-xl bg-slate-50 border border-slate-200 text-xs">
+                    <div className="font-mono font-semibold text-[#0F294A]">
+                      {p.updateDate} • {formatTime12h(p.updateTime)}
+                    </div>
+                    <div className="text-slate-800 mt-0.5">{p.progressDescription}</div>
+                  </div>
+                ))
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Assign MOM Reminder Modal */}
+      {momModalOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60">
+          <div className="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-md overflow-hidden animate-fade-in">
+            <div className="px-6 py-4 bg-[#0F294A] text-white flex items-center justify-between">
+              <h3 className="text-base font-bold">Assign MOM Action Point</h3>
+              <button
+                onClick={() => setMomModalOpen(false)}
+                className="p-1 rounded-lg text-blue-200 hover:text-white"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+            <form onSubmit={handleAssignMom} className="p-6 space-y-4 text-sm">
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-semibold text-slate-600 mb-1">MOM ID</label>
+                  <input
+                    type="text"
+                    value={momForm.momId}
+                    onChange={(e) => setMomForm({ ...momForm, momId: e.target.value })}
+                    placeholder="e.g. MOM-2026-01"
+                    className="w-full px-3 py-2 rounded-lg border border-slate-300 text-xs"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-slate-600 mb-1">Target Date *</label>
+                  <input
+                    type="date"
+                    required
+                    value={momForm.targetDate}
+                    onChange={(e) => setMomForm({ ...momForm, targetDate: e.target.value })}
+                    className="w-full px-3 py-2 rounded-lg border border-slate-300 text-xs"
+                  />
+                </div>
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-slate-600 mb-1">Assign to Employee *</label>
+                <select
+                  required
+                  value={momForm.assignedEmployeeId}
+                  onChange={(e) => setMomForm({ ...momForm, assignedEmployeeId: e.target.value })}
+                  className="w-full px-3 py-2 rounded-lg border border-slate-300 bg-white text-xs"
+                >
+                  <option value="">Select Employee</option>
+                  {employees
+                    .filter((e) => e.role !== 'Admin')
+                    .map((emp) => (
+                      <option key={emp.employeeId} value={emp.employeeId}>
+                        {emp.employeeName} ({emp.department})
+                      </option>
+                    ))}
+                </select>
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-slate-600 mb-1">MOM Discussion Point</label>
+                <input
+                  type="text"
+                  value={momForm.discussionPoint}
+                  onChange={(e) => setMomForm({ ...momForm, discussionPoint: e.target.value })}
+                  placeholder="Meeting topic discussed"
+                  className="w-full px-3 py-2 rounded-lg border border-slate-300 text-xs"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-slate-600 mb-1">Assigned Action Point *</label>
+                <textarea
+                  rows={2}
+                  required
+                  value={momForm.actionPoint}
+                  onChange={(e) => setMomForm({ ...momForm, actionPoint: e.target.value })}
+                  placeholder="Action item for the employee"
+                  className="w-full px-3 py-2 rounded-lg border border-slate-300 text-xs"
+                />
+              </div>
+              <div className="flex justify-end gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setMomModalOpen(false)}
+                  className="px-4 py-2 rounded-lg border border-slate-300 text-xs font-semibold text-slate-700"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={savingMom}
+                  className="px-4 py-2 rounded-lg bg-[#0F294A] text-white text-xs font-semibold"
+                >
+                  {savingMom ? 'Assigning...' : 'Assign Reminder'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

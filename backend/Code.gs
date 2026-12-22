@@ -14,7 +14,10 @@ const SHEETS = {
   DEPARTMENTS: 'Departments',
   DAILY_UPDATES: 'Daily_Updates',
   USERS: 'Users',
-  TODO_LIST: 'ToDo_List'
+  TODO_LIST: 'ToDo_List',
+  DAILY_ACTIVITIES: 'Daily_Activities',
+  WORK_PROGRESS_HISTORY: 'Work_Progress_History',
+  MOM_REMINDERS: 'MOM_Reminders'
 };
 
 const HEADERS = {
@@ -70,6 +73,43 @@ const HEADERS = {
     'Due Date',
     'Status',
     'Notes'
+  ],
+  Daily_Activities: [
+    'Activity ID',
+    'Employee ID',
+    'Employee Name',
+    'Department',
+    'Work Title',
+    'Work Description',
+    'Work Status',
+    'Start Date',
+    'Start Time',
+    'End Date',
+    'End Time',
+    'Total Duration',
+    'Last Updated Date',
+    'Last Updated Time',
+    'Work Category'
+  ],
+  Work_Progress_History: [
+    'Progress ID',
+    'Activity ID',
+    'Employee ID',
+    'Progress Description',
+    'Update Date',
+    'Update Time'
+  ],
+  MOM_Reminders: [
+    'Reminder ID',
+    'MOM ID',
+    'Action Point',
+    'Assigned Employee ID',
+    'Assigned Date',
+    'Target Date',
+    'Acknowledgement Status',
+    'Task Status',
+    'Discussion Point',
+    'Assigned By'
   ]
 };
 
@@ -212,6 +252,33 @@ function doPost(e) {
 
       case 'deleteTodo':
         return jsonResponse_(handleDeleteTodo_(activeUser, body));
+
+      case 'getActivities':
+        return jsonResponse_(handleGetActivities_(activeUser, body));
+
+      case 'createActivity':
+        return jsonResponse_(handleCreateActivity_(activeUser, body));
+
+      case 'startActivity':
+        return jsonResponse_(handleStartActivity_(activeUser, body));
+
+      case 'updateActivityProgress':
+        return jsonResponse_(handleUpdateActivityProgress_(activeUser, body));
+
+      case 'endActivity':
+        return jsonResponse_(handleEndActivity_(activeUser, body));
+
+      case 'getMomReminders':
+        return jsonResponse_(handleGetMomReminders_(activeUser, body));
+
+      case 'addMomReminder':
+        return jsonResponse_(handleAddMomReminder_(activeUser, body));
+
+      case 'acknowledgeMomReminder':
+        return jsonResponse_(handleAcknowledgeMomReminder_(activeUser, body));
+
+      case 'getNotifications':
+        return jsonResponse_(handleGetNotifications_(activeUser));
 
       default:
         return jsonResponse_({ success: false, error: 'Unknown action: ' + action });
@@ -1299,6 +1366,495 @@ function handleDeleteTodo_(user, body) {
 
   sheet.deleteRow(target._row);
   return { success: true, message: 'To-Do item deleted.' };
+}
+
+/* ==========================================================================
+ * DAILY ACTIVITIES & AUTOMATIC TIME TRACKING (IST)
+ * ========================================================================== */
+
+function formatDuration_(startDateStr, startTimeStr, endDateStr, endTimeStr) {
+  if (!startDateStr || !startTimeStr || !endDateStr || !endTimeStr) return '';
+  try {
+    const startDt = new Date(startDateStr + 'T' + startTimeStr + '+05:30');
+    const endDt = new Date(endDateStr + 'T' + endTimeStr + '+05:30');
+    const diffMs = Math.max(0, endDt.getTime() - startDt.getTime());
+    const totalMins = Math.round(diffMs / 60000);
+    const hrs = Math.floor(totalMins / 60);
+    const mins = totalMins % 60;
+    if (hrs === 0) return mins + (mins === 1 ? ' Min' : ' Mins');
+    if (mins === 0) return hrs + (hrs === 1 ? ' Hour' : ' Hours');
+    return hrs + (hrs === 1 ? ' Hour ' : ' Hours ') + mins + (mins === 1 ? ' Min' : ' Mins');
+  } catch (e) {
+    return '';
+  }
+}
+
+function appendProgressHistory_(activityId, employeeId, description, dateStr, timeStr) {
+  const sheet = getSpreadsheet_().getSheetByName(SHEETS.WORK_PROGRESS_HISTORY);
+  const progId = 'PRG-' + Utilities.formatDate(new Date(), TIMEZONE, 'yyyyMMdd-HHmmss') + '-' +
+    Math.floor(100 + Math.random() * 900);
+  sheet.appendRow([progId, activityId, employeeId, description, dateStr, timeStr]);
+  return {
+    progressId: progId,
+    activityId: activityId,
+    employeeId: employeeId,
+    progressDescription: description,
+    updateDate: dateStr,
+    updateTime: timeStr
+  };
+}
+
+function handleGetActivities_(user, body) {
+  const filterDept = String((body && body.department) || '').trim();
+  const filterEmpId = String((body && body.employeeId) || '').trim();
+  const filterStatus = String((body && body.status) || '').trim();
+  const filterDate = String((body && body.date) || '').trim();
+
+  const rows = getSheetObjects_(SHEETS.DAILY_ACTIVITIES);
+  const historyRows = getSheetObjects_(SHEETS.WORK_PROGRESS_HISTORY);
+
+  const historyMap = {};
+  historyRows.forEach(function (h) {
+    const actId = h['Activity ID'];
+    if (!historyMap[actId]) historyMap[actId] = [];
+    historyMap[actId].push({
+      progressId: h['Progress ID'],
+      activityId: actId,
+      employeeId: h['Employee ID'],
+      progressDescription: h['Progress Description'],
+      updateDate: formatDateCell_(h['Update Date']),
+      updateTime: formatTimeCell_(h['Update Time'])
+    });
+  });
+
+  let mapped = rows.map(function (r) {
+    const actId = r['Activity ID'];
+    return {
+      activityId: actId,
+      employeeId: r['Employee ID'],
+      employeeName: r['Employee Name'],
+      department: r['Department'],
+      workTitle: r['Work Title'],
+      workDescription: r['Work Description'],
+      workCategory: r['Work Category'] || 'Other',
+      workStatus: r['Work Status'] || 'Pending',
+      startDate: formatDateCell_(r['Start Date']),
+      startTime: formatTimeCell_(r['Start Time']),
+      endDate: formatDateCell_(r['End Date']),
+      endTime: formatTimeCell_(r['End Time']),
+      totalDuration: String(r['Total Duration'] || ''),
+      lastUpdatedDate: formatDateCell_(r['Last Updated Date']),
+      lastUpdatedTime: formatTimeCell_(r['Last Updated Time']),
+      progressHistory: historyMap[actId] || []
+    };
+  });
+
+  if (!isAdmin_(user)) {
+    mapped = mapped.filter(function (a) { return a.employeeId === user['Employee ID']; });
+  } else {
+    if (filterDept && filterDept !== 'All') {
+      mapped = mapped.filter(function (a) { return a.department === filterDept; });
+    }
+    if (filterEmpId && filterEmpId !== 'All') {
+      mapped = mapped.filter(function (a) { return a.employeeId === filterEmpId; });
+    }
+  }
+
+  if (filterStatus && filterStatus !== 'All') {
+    mapped = mapped.filter(function (a) { return a.workStatus === filterStatus; });
+  }
+  if (filterDate) {
+    mapped = mapped.filter(function (a) {
+      return a.startDate === filterDate || a.lastUpdatedDate === filterDate;
+    });
+  }
+
+  mapped.reverse();
+  return { success: true, activities: mapped };
+}
+
+function handleCreateActivity_(user, body) {
+  if (isAdmin_(user)) {
+    return { success: false, error: 'Admin accounts do not create employee work activities.' };
+  }
+
+  const workTitle = String(body.workTitle || '').trim();
+  const workDescription = String(body.workDescription || '').trim();
+  const workCategory = String(body.workCategory || 'Other').trim();
+  const startImmediately = Boolean(body.startImmediately);
+
+  if (!workTitle || !workDescription) {
+    return { success: false, error: 'Work Title and Work Description are required.' };
+  }
+
+  const emp = findEmployeeById_(user['Employee ID']);
+  const empName = emp ? emp['Employee Name'] : user['Username'];
+  const now = new Date();
+  const dateStr = Utilities.formatDate(now, TIMEZONE, 'yyyy-MM-dd');
+  const timeStr = Utilities.formatDate(now, TIMEZONE, 'HH:mm:ss');
+  const actId = 'ACT-' + Utilities.formatDate(now, TIMEZONE, 'yyyyMMdd-HHmmss') + '-' +
+    Math.floor(100 + Math.random() * 900);
+
+  const status = startImmediately ? 'In Progress' : 'Pending';
+  const startDate = startImmediately ? dateStr : '';
+  const startTime = startImmediately ? timeStr : '';
+
+  const sheet = getSpreadsheet_().getSheetByName(SHEETS.DAILY_ACTIVITIES);
+  sheet.appendRow([
+    actId,
+    user['Employee ID'],
+    empName,
+    user['Department'],
+    workTitle,
+    workDescription,
+    status,
+    startDate,
+    startTime,
+    '',
+    '',
+    '',
+    dateStr,
+    timeStr,
+    workCategory
+  ]);
+
+  const progressHistory = [];
+  if (startImmediately) {
+    progressHistory.push(appendProgressHistory_(actId, user['Employee ID'], 'Work Started', dateStr, timeStr));
+  }
+
+  return {
+    success: true,
+    activity: {
+      activityId: actId,
+      employeeId: user['Employee ID'],
+      employeeName: empName,
+      department: user['Department'],
+      workTitle: workTitle,
+      workDescription: workDescription,
+      workCategory: workCategory,
+      workStatus: status,
+      startDate: startDate,
+      startTime: startTime,
+      endDate: '',
+      endTime: '',
+      totalDuration: '',
+      lastUpdatedDate: dateStr,
+      lastUpdatedTime: timeStr,
+      progressHistory: progressHistory
+    }
+  };
+}
+
+function handleStartActivity_(user, body) {
+  const actId = String(body.activityId || '').trim();
+  if (!actId) return { success: false, error: 'Activity ID is required.' };
+
+  const sheet = getSpreadsheet_().getSheetByName(SHEETS.DAILY_ACTIVITIES);
+  const rows = getSheetObjects_(SHEETS.DAILY_ACTIVITIES);
+  const target = rows.find(function (r) { return r['Activity ID'] === actId; });
+  if (!target) return { success: false, error: 'Activity not found.' };
+
+  if (target['Employee ID'] !== user['Employee ID']) {
+    return { success: false, error: 'Forbidden: You can only start your own activity.' };
+  }
+
+  // Prevent duplicate start records
+  if (target['Start Date'] && target['Start Time']) {
+    return { success: false, error: 'Activity has already been started.' };
+  }
+  if (target['Work Status'] === 'In Progress' || target['Work Status'] === 'Completed') {
+    return { success: false, error: 'Activity is already ' + target['Work Status'] + '.' };
+  }
+
+  const now = new Date();
+  const dateStr = Utilities.formatDate(now, TIMEZONE, 'yyyy-MM-dd');
+  const timeStr = Utilities.formatDate(now, TIMEZONE, 'HH:mm:ss');
+
+  sheet.getRange(target._row, 7).setValue('In Progress');
+  sheet.getRange(target._row, 8).setValue(dateStr);
+  sheet.getRange(target._row, 9).setValue(timeStr);
+  sheet.getRange(target._row, 13).setValue(dateStr);
+  sheet.getRange(target._row, 14).setValue(timeStr);
+
+  appendProgressHistory_(actId, user['Employee ID'], 'Work Started', dateStr, timeStr);
+
+  return { success: true, startDate: dateStr, startTime: timeStr };
+}
+
+function handleUpdateActivityProgress_(user, body) {
+  const actId = String(body.activityId || '').trim();
+  const description = String(body.progressDescription || '').trim();
+  if (!actId || !description) {
+    return { success: false, error: 'Activity ID and progress description are required.' };
+  }
+
+  const sheet = getSpreadsheet_().getSheetByName(SHEETS.DAILY_ACTIVITIES);
+  const rows = getSheetObjects_(SHEETS.DAILY_ACTIVITIES);
+  const target = rows.find(function (r) { return r['Activity ID'] === actId; });
+  if (!target) return { success: false, error: 'Activity not found.' };
+
+  if (target['Employee ID'] !== user['Employee ID']) {
+    return { success: false, error: 'Forbidden: You can only update your own activity.' };
+  }
+  if (target['Work Status'] === 'Completed') {
+    return { success: false, error: 'Completed activities cannot be updated.' };
+  }
+
+  const now = new Date();
+  const dateStr = Utilities.formatDate(now, TIMEZONE, 'yyyy-MM-dd');
+  const timeStr = Utilities.formatDate(now, TIMEZONE, 'HH:mm:ss');
+
+  // If activity was Pending and updated directly, auto-record start time too
+  if (!target['Start Date'] || !target['Start Time']) {
+    sheet.getRange(target._row, 7).setValue('In Progress');
+    sheet.getRange(target._row, 8).setValue(dateStr);
+    sheet.getRange(target._row, 9).setValue(timeStr);
+  }
+
+  sheet.getRange(target._row, 13).setValue(dateStr);
+  sheet.getRange(target._row, 14).setValue(timeStr);
+
+  const entry = appendProgressHistory_(actId, user['Employee ID'], description, dateStr, timeStr);
+
+  return { success: true, progress: entry, lastUpdatedDate: dateStr, lastUpdatedTime: timeStr };
+}
+
+function handleEndActivity_(user, body) {
+  const actId = String(body.activityId || '').trim();
+  if (!actId) return { success: false, error: 'Activity ID is required.' };
+
+  const sheet = getSpreadsheet_().getSheetByName(SHEETS.DAILY_ACTIVITIES);
+  const rows = getSheetObjects_(SHEETS.DAILY_ACTIVITIES);
+  const target = rows.find(function (r) { return r['Activity ID'] === actId; });
+  if (!target) return { success: false, error: 'Activity not found.' };
+
+  if (target['Employee ID'] !== user['Employee ID']) {
+    return { success: false, error: 'Forbidden: You can only end your own activity.' };
+  }
+  if (target['Work Status'] === 'Completed') {
+    return { success: false, error: 'Activity is already completed.' };
+  }
+
+  const now = new Date();
+  const dateStr = Utilities.formatDate(now, TIMEZONE, 'yyyy-MM-dd');
+  const timeStr = Utilities.formatDate(now, TIMEZONE, 'HH:mm:ss');
+
+  const startDate = formatDateCell_(target['Start Date']) || dateStr;
+  const startTime = formatTimeCell_(target['Start Time']) || timeStr;
+  if (!target['Start Date'] || !target['Start Time']) {
+    sheet.getRange(target._row, 8).setValue(startDate);
+    sheet.getRange(target._row, 9).setValue(startTime);
+  }
+
+  const duration = formatDuration_(startDate, startTime, dateStr, timeStr);
+
+  sheet.getRange(target._row, 7).setValue('Completed');
+  sheet.getRange(target._row, 10).setValue(dateStr);
+  sheet.getRange(target._row, 11).setValue(timeStr);
+  sheet.getRange(target._row, 12).setValue(duration);
+  sheet.getRange(target._row, 13).setValue(dateStr);
+  sheet.getRange(target._row, 14).setValue(timeStr);
+
+  const note = body.finalNotes ? 'Work Ended: ' + String(body.finalNotes).trim() : 'Work Ended (' + duration + ')';
+  appendProgressHistory_(actId, user['Employee ID'], note, dateStr, timeStr);
+
+  return {
+    success: true,
+    endDate: dateStr,
+    endTime: timeStr,
+    totalDuration: duration
+  };
+}
+
+/* ==========================================================================
+ * MOM REMINDERS & NOTIFICATIONS
+ * ========================================================================== */
+
+function enrichMomReminder_(r, todayStr) {
+  const targetDate = formatDateCell_(r['Target Date']);
+  const taskStatus = String(r['Task Status'] || 'Pending').trim();
+  const ackStatus = String(r['Acknowledgement Status'] || 'Pending').trim();
+
+  let isOverdue = false;
+  let isApproaching = false;
+  if (targetDate && taskStatus !== 'Completed') {
+    const tMs = new Date(targetDate + 'T00:00:00+05:30').getTime();
+    const todayMs = new Date(todayStr + 'T00:00:00+05:30').getTime();
+    const diffDays = Math.round((tMs - todayMs) / 86400000);
+    if (diffDays < 0) isOverdue = true;
+    else if (diffDays <= 2) isApproaching = true;
+  }
+
+  return {
+    reminderId: r['Reminder ID'],
+    momId: r['MOM ID'],
+    discussionPoint: r['Discussion Point'] || r['Action Point'],
+    actionPoint: r['Action Point'],
+    assignedBy: r['Assigned By'] || 'Admin',
+    assignedEmployeeId: r['Assigned Employee ID'],
+    assignedDate: formatDateCell_(r['Assigned Date']),
+    targetDate: targetDate,
+    acknowledgementStatus: ackStatus,
+    taskStatus: taskStatus,
+    isOverdue: isOverdue,
+    isApproaching: isApproaching
+  };
+}
+
+function handleGetMomReminders_(user, body) {
+  const todayStr = Utilities.formatDate(new Date(), TIMEZONE, 'yyyy-MM-dd');
+  const filterEmpId = String((body && body.employeeId) || '').trim();
+  const rows = getSheetObjects_(SHEETS.MOM_REMINDERS);
+
+  const employees = getSheetObjects_(SHEETS.EMPLOYEES);
+  const empMap = {};
+  employees.forEach(function (e) { empMap[e['Employee ID']] = e; });
+
+  let mapped = rows.map(function (r) {
+    const item = enrichMomReminder_(r, todayStr);
+    const emp = empMap[item.assignedEmployeeId];
+    item.assignedEmployeeName = emp ? emp['Employee Name'] : item.assignedEmployeeId;
+    item.department = emp ? emp['Department'] : '';
+    return item;
+  });
+
+  if (!isAdmin_(user)) {
+    mapped = mapped.filter(function (m) {
+      return m.assignedEmployeeId === user['Employee ID'];
+    });
+  } else if (filterEmpId && filterEmpId !== 'All') {
+    mapped = mapped.filter(function (m) {
+      return m.assignedEmployeeId === filterEmpId;
+    });
+  }
+
+  mapped.reverse();
+  return { success: true, reminders: mapped };
+}
+
+function handleAddMomReminder_(user, body) {
+  if (!isAdmin_(user)) {
+    return { success: false, error: 'Forbidden: Only Admin can assign MOM reminders.' };
+  }
+
+  const momId = String(body.momId || '').trim() || ('MOM-' + Utilities.formatDate(new Date(), TIMEZONE, 'yyyyMMdd'));
+  const discussionPoint = String(body.discussionPoint || '').trim();
+  const actionPoint = String(body.actionPoint || '').trim();
+  const assignedEmployeeId = String(body.assignedEmployeeId || '').trim();
+  const targetDate = String(body.targetDate || '').trim();
+  const assignedBy = String(body.assignedBy || 'Admin').trim();
+
+  if (!actionPoint || !assignedEmployeeId || !targetDate) {
+    return { success: false, error: 'Action Point, Assigned Employee, and Target Date are required.' };
+  }
+
+  const now = new Date();
+  const assignedDate = Utilities.formatDate(now, TIMEZONE, 'yyyy-MM-dd');
+  const reminderId = 'REM-' + Utilities.formatDate(now, TIMEZONE, 'yyyyMMdd-HHmmss') + '-' +
+    Math.floor(100 + Math.random() * 900);
+
+  const sheet = getSpreadsheet_().getSheetByName(SHEETS.MOM_REMINDERS);
+  sheet.appendRow([
+    reminderId,
+    momId,
+    actionPoint,
+    assignedEmployeeId,
+    assignedDate,
+    targetDate,
+    'Pending',
+    'Pending',
+    discussionPoint || actionPoint,
+    assignedBy
+  ]);
+
+  return {
+    success: true,
+    reminder: {
+      reminderId: reminderId,
+      momId: momId,
+      discussionPoint: discussionPoint || actionPoint,
+      actionPoint: actionPoint,
+      assignedBy: assignedBy,
+      assignedEmployeeId: assignedEmployeeId,
+      assignedDate: assignedDate,
+      targetDate: targetDate,
+      acknowledgementStatus: 'Pending',
+      taskStatus: 'Pending'
+    }
+  };
+}
+
+function handleAcknowledgeMomReminder_(user, body) {
+  const reminderId = String(body.reminderId || '').trim();
+  if (!reminderId) return { success: false, error: 'Reminder ID is required.' };
+
+  const sheet = getSpreadsheet_().getSheetByName(SHEETS.MOM_REMINDERS);
+  const rows = getSheetObjects_(SHEETS.MOM_REMINDERS);
+  const target = rows.find(function (r) { return r['Reminder ID'] === reminderId; });
+  if (!target) return { success: false, error: 'MOM Reminder not found.' };
+
+  if (!isAdmin_(user) && target['Assigned Employee ID'] !== user['Employee ID']) {
+    return { success: false, error: 'Forbidden: You can only acknowledge your own reminders.' };
+  }
+
+  if (body.acknowledgementStatus !== undefined) {
+    sheet.getRange(target._row, 7).setValue(String(body.acknowledgementStatus).trim());
+  } else {
+    sheet.getRange(target._row, 7).setValue('Acknowledged');
+  }
+
+  if (body.taskStatus !== undefined) {
+    sheet.getRange(target._row, 8).setValue(String(body.taskStatus).trim());
+  }
+
+  return { success: true, message: 'MOM Reminder updated.' };
+}
+
+function handleGetNotifications_(user) {
+  const todayStr = Utilities.formatDate(new Date(), TIMEZONE, 'yyyy-MM-dd');
+  const rows = getSheetObjects_(SHEETS.MOM_REMINDERS);
+  const notifications = [];
+
+  rows.forEach(function (r) {
+    const item = enrichMomReminder_(r, todayStr);
+    if (!isAdmin_(user) && item.assignedEmployeeId !== user['Employee ID']) return;
+    if (item.taskStatus === 'Completed') return;
+
+    if (item.isOverdue) {
+      notifications.push({
+        id: 'NOTIF-OVR-' + item.reminderId,
+        type: 'overdue',
+        title: 'Overdue MOM Action Point',
+        message: item.actionPoint + ' (Target: ' + item.targetDate + ')',
+        reminder: item
+      });
+    } else if (item.isApproaching) {
+      notifications.push({
+        id: 'NOTIF-APP-' + item.reminderId,
+        type: 'approaching',
+        title: 'Upcoming Task Deadline',
+        message: item.actionPoint + ' (Due: ' + item.targetDate + ')',
+        reminder: item
+      });
+    }
+
+    if (item.acknowledgementStatus !== 'Acknowledged') {
+      notifications.push({
+        id: 'NOTIF-ACK-' + item.reminderId,
+        type: 'acknowledgement',
+        title: 'New MOM Action Point Awaiting Acknowledgement',
+        message: item.actionPoint,
+        reminder: item
+      });
+    }
+  });
+
+  return {
+    success: true,
+    unreadCount: notifications.length,
+    notifications: notifications
+  };
 }
 
 /* ==========================================================================
