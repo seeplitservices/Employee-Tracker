@@ -312,98 +312,132 @@ function getSpreadsheet_() {
   throw new Error('No Spreadsheet bound. Bind script to a Google Sheet or set SPREADSHEET_ID in Script Properties.');
 }
 
+function findSheetByName_(ss, targetName) {
+  let sheet = ss.getSheetByName(targetName);
+  if (sheet) return sheet;
+  const lower = targetName.toLowerCase().trim();
+  const all = ss.getSheets();
+  for (var i = 0; i < all.length; i++) {
+    if (all[i].getName().toLowerCase().trim() === lower) {
+      return all[i];
+    }
+  }
+  return null;
+}
+
 function ensureDatabaseInitialized_() {
   const ss = getSpreadsheet_();
   const props = PropertiesService.getScriptProperties();
-  if (!props.getProperty('AUTH_SECRET')) {
-    props.setProperty('AUTH_SECRET', Utilities.getUuid() + '-' + Utilities.getUuid());
-  }
 
-  Object.keys(HEADERS).forEach(function (sheetName) {
-    let sheet = ss.getSheetByName(sheetName);
-    if (!sheet) {
-      sheet = ss.insertSheet(sheetName);
-    }
-    if (sheet.getLastRow() === 0) {
-      const headers = HEADERS[sheetName];
-      sheet.getRange(1, 1, 1, headers.length).setValues([headers]);
-      sheet.getRange(1, 1, 1, headers.length)
-        .setBackground('#0F294A')
-        .setFontColor('#FFFFFF')
-        .setFontWeight('bold');
-      sheet.setFrozenRows(1);
-    }
+  // Fast path: if all sheets already exist and AUTH_SECRET is set, skip lock
+  const allExist = Object.keys(HEADERS).every(function (name) {
+    return Boolean(findSheetByName_(ss, name));
   });
-
-  // Seed default departments if empty
-  const deptSheet = ss.getSheetByName(SHEETS.DEPARTMENTS);
-  if (deptSheet.getLastRow() <= 1) {
-    const deptRows = DEFAULT_DEPARTMENTS.map(function (name, idx) {
-      const num = String(idx + 1).padStart(3, '0');
-      return ['DEPT-' + num, name, '', 'Active'];
-    });
-    deptSheet.getRange(2, 1, deptRows.length, HEADERS.Departments.length).setValues(deptRows);
+  if (allExist && props.getProperty('AUTH_SECRET')) {
+    return;
   }
 
-  // Seed starter Admin and Employee accounts if Users sheet is empty
-  const usersSheet = ss.getSheetByName(SHEETS.USERS);
-  const empSheet = ss.getSheetByName(SHEETS.EMPLOYEES);
-  if (usersSheet.getLastRow() <= 1) {
-    const starterAccounts = [
-      {
-        userId: 'USR-001',
-        empId: 'EMP-001',
-        name: 'System Administrator',
-        dept: 'IT',
-        designation: 'Administrator',
-        username: 'admin',
-        password: 'Admin@123',
-        role: 'Admin',
-        manager: '-'
-      },
-      {
-        userId: 'USR-002',
-        empId: 'EMP-002',
-        name: 'Arun Prakash',
-        dept: 'Project',
-        designation: 'Project Engineer',
-        username: 'emp.project1',
-        password: 'Emp@1234',
-        role: 'Employee',
-        manager: 'Admin'
+  const lock = LockService.getScriptLock();
+  lock.tryLock(10000);
+  try {
+    if (!props.getProperty('AUTH_SECRET')) {
+      props.setProperty('AUTH_SECRET', Utilities.getUuid() + '-' + Utilities.getUuid());
+    }
+
+    Object.keys(HEADERS).forEach(function (sheetName) {
+      let sheet = findSheetByName_(ss, sheetName);
+      if (!sheet) {
+        try {
+          sheet = ss.insertSheet(sheetName);
+          SpreadsheetApp.flush();
+        } catch (insertErr) {
+          sheet = findSheetByName_(ss, sheetName);
+          if (!sheet) throw insertErr;
+        }
       }
-    ];
-
-    const userRows = starterAccounts.map(function (acc) {
-      return [
-        acc.userId,
-        acc.username,
-        hashPassword_(acc.username, acc.password),
-        acc.role,
-        acc.dept,
-        acc.empId,
-        'Active'
-      ];
+      if (sheet.getLastRow() === 0) {
+        const headers = HEADERS[sheetName];
+        sheet.getRange(1, 1, 1, headers.length).setValues([headers]);
+        sheet.getRange(1, 1, 1, headers.length)
+          .setBackground('#0F294A')
+          .setFontColor('#FFFFFF')
+          .setFontWeight('bold');
+        sheet.setFrozenRows(1);
+      }
     });
-    usersSheet.getRange(2, 1, userRows.length, HEADERS.Users.length).setValues(userRows);
 
-    if (empSheet.getLastRow() <= 1) {
-      const empRows = starterAccounts.map(function (acc) {
+    // Seed default departments if empty
+    const deptSheet = findSheetByName_(ss, SHEETS.DEPARTMENTS);
+    if (deptSheet && deptSheet.getLastRow() <= 1) {
+      const deptRows = DEFAULT_DEPARTMENTS.map(function (name, idx) {
+        const num = String(idx + 1).padStart(3, '0');
+        return ['DEPT-' + num, name, '', 'Active'];
+      });
+      deptSheet.getRange(2, 1, deptRows.length, HEADERS.Departments.length).setValues(deptRows);
+    }
+
+    // Seed starter Admin and Employee accounts if Users sheet is empty
+    const usersSheet = findSheetByName_(ss, SHEETS.USERS);
+    const empSheet = findSheetByName_(ss, SHEETS.EMPLOYEES);
+    if (usersSheet && usersSheet.getLastRow() <= 1) {
+      const starterAccounts = [
+        {
+          userId: 'USR-001',
+          empId: 'EMP-001',
+          name: 'System Administrator',
+          dept: 'IT',
+          designation: 'Administrator',
+          username: 'admin',
+          password: 'Admin@123',
+          role: 'Admin',
+          manager: '-'
+        },
+        {
+          userId: 'USR-002',
+          empId: 'EMP-002',
+          name: 'Arun Prakash',
+          dept: 'Project',
+          designation: 'Project Engineer',
+          username: 'emp.project1',
+          password: 'Emp@1234',
+          role: 'Employee',
+          manager: 'Admin'
+        }
+      ];
+
+      const userRows = starterAccounts.map(function (acc) {
         return [
-          acc.empId,
-          acc.name,
-          acc.dept,
-          acc.designation,
+          acc.userId,
           acc.username,
           hashPassword_(acc.username, acc.password),
-          acc.manager,
+          acc.role,
+          acc.dept,
+          acc.empId,
           'Active'
         ];
       });
-      empSheet.getRange(2, 1, empRows.length, HEADERS.Employees.length).setValues(empRows);
+      usersSheet.getRange(2, 1, userRows.length, HEADERS.Users.length).setValues(userRows);
+
+      if (empSheet && empSheet.getLastRow() <= 1) {
+        const empRows = starterAccounts.map(function (acc) {
+          return [
+            acc.empId,
+            acc.name,
+            acc.dept,
+            acc.designation,
+            acc.username,
+            hashPassword_(acc.username, acc.password),
+            acc.manager,
+            'Active'
+          ];
+        });
+        empSheet.getRange(2, 1, empRows.length, HEADERS.Employees.length).setValues(empRows);
+      }
+    } else {
+      migrateObsoleteRoles_(ss);
     }
-  } else {
-    migrateObsoleteRoles_(ss);
+  } finally {
+    lock.releaseLock();
   }
 }
 
