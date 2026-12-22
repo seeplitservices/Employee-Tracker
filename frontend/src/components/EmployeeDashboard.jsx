@@ -18,6 +18,7 @@ import {
   PenLine,
   BellRing,
   X,
+  FileText,
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import {
@@ -28,6 +29,7 @@ import {
   formatTime12h,
 } from '../constants/workCategories';
 import { exportWorkByStatus } from '../utils/csvExport';
+import { exportWorkByStatusPDF } from '../utils/pdfExport';
 import StatusBadge from './StatusBadge';
 import DailyWorkFormModal from './DailyWorkFormModal';
 
@@ -74,16 +76,12 @@ export default function EmployeeDashboard({ activeView = 'emp-dashboard' }) {
     setLoading(true);
     setError('');
     try {
-      const [updRes, todoRes, actRes, momRes] = await Promise.all([
-        callApi('getDailyUpdates', {}),
-        callApi('getTodos', {}),
-        callApi('getActivities', {}),
-        callApi('getMomReminders', {}),
-      ]);
-      setUpdates(updRes.updates || []);
-      setTodos(todoRes.todos || []);
-      setActivities(actRes.activities || []);
-      const rems = momRes.reminders || [];
+      const res = await callApi('getDashboardBundle', {});
+      const b = res.bundle || {};
+      setUpdates(b.updates || []);
+      setTodos(b.todos || []);
+      setActivities(b.activities || []);
+      const rems = b.momReminders || [];
       setMomReminders(rems);
 
       // Show popup automatically if there are unacknowledged, approaching, or overdue reminders
@@ -230,6 +228,28 @@ export default function EmployeeDashboard({ activeView = 'emp-dashboard' }) {
     }
   };
 
+  const handleDeleteActivity = async (activityId) => {
+    if (!window.confirm('Delete this work activity and its timeline?')) return;
+    setError('');
+    try {
+      await callApi('deleteActivity', { activityId });
+      setActivities((prev) => prev.filter((a) => a.activityId !== activityId));
+    } catch (err) {
+      setError(err.message || 'Failed to delete activity.');
+    }
+  };
+
+  const handleDeleteUpdate = async (submissionId) => {
+    if (!window.confirm('Delete this daily work entry?')) return;
+    setError('');
+    try {
+      await callApi('deleteDailyUpdate', { submissionId });
+      setUpdates((prev) => prev.filter((u) => u.submissionId !== submissionId));
+    } catch (err) {
+      setError(err.message || 'Failed to delete work entry.');
+    }
+  };
+
   const activeMomReminders = momReminders.filter(
     (r) => r.taskStatus !== 'Completed' || r.acknowledgementStatus !== 'Acknowledged'
   );
@@ -303,6 +323,14 @@ export default function EmployeeDashboard({ activeView = 'emp-dashboard' }) {
                     End Work
                   </button>
                 )}
+                <button
+                  onClick={() => handleDeleteActivity(act.activityId)}
+                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-rose-200 bg-white text-rose-700 hover:bg-rose-50 text-xs font-semibold"
+                  title="Delete Activity"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                  Delete
+                </button>
               </div>
             </div>
 
@@ -388,7 +416,17 @@ export default function EmployeeDashboard({ activeView = 'emp-dashboard' }) {
                   {item.submissionDate} • {formatTime12h(item.submissionTime)}
                 </span>
               </div>
-              <StatusBadge status={item.currentStatus} />
+              <div className="flex items-center gap-2">
+                <StatusBadge status={item.currentStatus} />
+                <button
+                  onClick={() => handleDeleteUpdate(item.submissionId)}
+                  className="inline-flex items-center gap-1 px-2 py-1 rounded-lg border border-rose-200 bg-white text-rose-700 hover:bg-rose-50 text-xs font-semibold"
+                  title="Delete Entry"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                  Delete
+                </button>
+              </div>
             </div>
             <h3 className="text-sm font-bold text-slate-900">{item.taskDescription}</h3>
             <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs text-slate-700">
@@ -650,7 +688,7 @@ export default function EmployeeDashboard({ activeView = 'emp-dashboard' }) {
       {(activeView === 'emp-dashboard' || activeView === 'emp-history') && (
         <div className="bg-white rounded-2xl border border-slate-200 p-4 shadow-sm flex flex-wrap items-center justify-between gap-3">
           <div className="text-xs font-bold text-[#0F294A]">
-            Download My Work Reports (Excel CSV):
+            Download My Work Reports (Excel CSV / PDF):
           </div>
           <div className="flex flex-wrap gap-2">
             <button
@@ -659,7 +697,15 @@ export default function EmployeeDashboard({ activeView = 'emp-dashboard' }) {
               className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs font-semibold disabled:opacity-40"
             >
               <Download className="w-3.5 h-3.5" />
-              Download Completed Work ({completedUpdates.length})
+              Completed CSV ({completedUpdates.length})
+            </button>
+            <button
+              onClick={() => exportWorkByStatusPDF(updates, 'Completed', user?.employeeId || 'My')}
+              disabled={completedUpdates.length === 0}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-700 text-white text-xs font-semibold disabled:opacity-40"
+            >
+              <FileText className="w-3.5 h-3.5" />
+              Completed PDF
             </button>
             <button
               onClick={() => exportWorkByStatus(updates, 'Ongoing', user?.employeeId || 'My')}
@@ -667,7 +713,15 @@ export default function EmployeeDashboard({ activeView = 'emp-dashboard' }) {
               className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-amber-50 border border-amber-200 text-amber-800 text-xs font-semibold disabled:opacity-40"
             >
               <Download className="w-3.5 h-3.5" />
-              Download Ongoing Work ({ongoingUpdates.length})
+              Ongoing CSV ({ongoingUpdates.length})
+            </button>
+            <button
+              onClick={() => exportWorkByStatusPDF(updates, 'Ongoing', user?.employeeId || 'My')}
+              disabled={ongoingUpdates.length === 0}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-amber-600 text-white text-xs font-semibold disabled:opacity-40"
+            >
+              <FileText className="w-3.5 h-3.5" />
+              Ongoing PDF
             </button>
             <button
               onClick={() => exportWorkByStatus(updates, 'Pending', user?.employeeId || 'My')}
@@ -675,7 +729,15 @@ export default function EmployeeDashboard({ activeView = 'emp-dashboard' }) {
               className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-rose-50 border border-rose-200 text-rose-800 text-xs font-semibold disabled:opacity-40"
             >
               <Download className="w-3.5 h-3.5" />
-              Download Pending Work ({pendingUpdates.length})
+              Pending CSV ({pendingUpdates.length})
+            </button>
+            <button
+              onClick={() => exportWorkByStatusPDF(updates, 'Pending', user?.employeeId || 'My')}
+              disabled={pendingUpdates.length === 0}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-rose-700 text-white text-xs font-semibold disabled:opacity-40"
+            >
+              <FileText className="w-3.5 h-3.5" />
+              Pending PDF
             </button>
           </div>
         </div>
@@ -958,12 +1020,13 @@ export default function EmployeeDashboard({ activeView = 'emp-dashboard' }) {
                   <th className="py-3 px-4 font-semibold">Pending / Tomorrow</th>
                   <th className="py-3 px-4 font-semibold">Status</th>
                   <th className="py-3 px-4 font-semibold">Comments</th>
+                  <th className="py-3 px-4 font-semibold text-right">Delete</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
                 {filteredHistory.length === 0 ? (
                   <tr>
-                    <td colSpan={6} className="py-8 text-center text-sm text-slate-500">
+                    <td colSpan={7} className="py-8 text-center text-sm text-slate-500">
                       No work entries found.
                     </td>
                   </tr>
@@ -1000,6 +1063,15 @@ export default function EmployeeDashboard({ activeView = 'emp-dashboard' }) {
                       </td>
                       <td className="py-3.5 px-4 max-w-xs text-xs text-blue-900 whitespace-pre-line">
                         {item.managementComments || <span className="text-slate-400">—</span>}
+                      </td>
+                      <td className="py-3.5 px-4 text-right whitespace-nowrap">
+                        <button
+                          onClick={() => handleDeleteUpdate(item.submissionId)}
+                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-rose-200 text-xs font-semibold text-rose-700 hover:bg-rose-50"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                          Delete
+                        </button>
                       </td>
                     </tr>
                   ))

@@ -15,10 +15,13 @@ import {
   ListTodo,
   BellRing,
   PlusCircle,
+  Trash2,
+  FileText,
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { getTodayDateISO, STATUS_OPTIONS, formatTime12h } from '../constants/workCategories';
 import { exportWorkByStatus } from '../utils/csvExport';
+import { exportWorkByStatusPDF } from '../utils/pdfExport';
 import StatusBadge from './StatusBadge';
 import ReportDetailModal from './ReportDetailModal';
 
@@ -32,14 +35,14 @@ export default function ManagementDashboard({ activeView = 'admin-dashboard' }) 
   const [selectedEmp, setSelectedEmp] = useState('All');
   const [selectedStatus, setSelectedStatus] = useState('All');
 
-  const [summary, setSummary] = useState(null);
+  // Raw data fetched in ONE single request for speed
   const [departments, setDepartments] = useState([]);
   const [employees, setEmployees] = useState([]);
-  const [updates, setUpdates] = useState([]);
-  const [allUpdatesForDept, setAllUpdatesForDept] = useState([]);
-  const [todos, setTodos] = useState([]);
-  const [activities, setActivities] = useState([]);
-  const [momReminders, setMomReminders] = useState([]);
+  const [rawUpdates, setRawUpdates] = useState([]);
+  const [rawTodos, setRawTodos] = useState([]);
+  const [rawActivities, setRawActivities] = useState([]);
+  const [rawMomReminders, setRawMomReminders] = useState([]);
+
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [activeReport, setActiveReport] = useState(null);
@@ -55,7 +58,7 @@ export default function ManagementDashboard({ activeView = 'admin-dashboard' }) 
   });
   const [savingMom, setSavingMom] = useState(false);
 
-  // Sync status filter with sidebar view
+  // Sync status filter with sidebar view instantly (no refetch needed)
   useEffect(() => {
     if (activeView === 'admin-ongoing') setSelectedStatus('In Progress');
     else if (activeView === 'admin-completed') setSelectedStatus('Completed');
@@ -73,69 +76,157 @@ export default function ManagementDashboard({ activeView = 'admin-dashboard' }) 
     setLoading(true);
     setError('');
     try {
-      const targetDate = selectedDate || getTodayDateISO();
-      const [sumRes, deptRes, empRes, updRes, allUpdRes, todoRes, actRes, momRes] = await Promise.all([
-        callApi('getDashboardSummary', {
-          date: targetDate,
-          department: selectedDept,
-        }),
-        callApi('getDepartments', {}),
-        callApi('getEmployees', { department: selectedDept }),
-        callApi('getDailyUpdates', {
-          date: selectedDate,
-          department: selectedDept,
-          employeeId: selectedEmp,
-          status: selectedStatus,
-        }),
-        callApi('getDailyUpdates', {
-          department: selectedDept,
-        }),
-        callApi('getTodos', {
-          department: selectedDept,
-          employeeId: selectedEmp,
-        }),
-        callApi('getActivities', {
-          date: selectedDate,
-          department: selectedDept,
-          employeeId: selectedEmp,
-          status: selectedStatus,
-        }),
-        callApi('getMomReminders', {
-          employeeId: selectedEmp,
-        }),
-      ]);
-
-      setSummary(sumRes.summary);
-      setDepartments(deptRes.departments || []);
-      setEmployees(empRes.employees || []);
-      setUpdates(updRes.updates || []);
-      setAllUpdatesForDept(allUpdRes.updates || []);
-      setTodos(todoRes.todos || []);
-      setActivities(actRes.activities || []);
-      setMomReminders(momRes.reminders || []);
+      const res = await callApi('getDashboardBundle', {});
+      const b = res.bundle || {};
+      setDepartments(b.departments || []);
+      setEmployees(b.employees || []);
+      setRawUpdates(b.updates || []);
+      setRawTodos(b.todos || []);
+      setRawActivities(b.activities || []);
+      setRawMomReminders(b.momReminders || []);
     } catch (err) {
       setError(err.message || 'Failed to load dashboard data.');
     } finally {
       setLoading(false);
     }
-  }, [callApi, selectedDate, selectedDept, selectedEmp, selectedStatus]);
+  }, [callApi]);
 
   useEffect(() => {
     loadData();
   }, [loadData]);
 
+  // Instant client-side filtering (0ms)
+  const updates = useMemo(() => {
+    return rawUpdates.filter((u) => {
+      if (selectedDate && u.submissionDate !== selectedDate) return false;
+      if (selectedDept !== 'All' && u.department !== selectedDept) return false;
+      if (selectedEmp !== 'All' && u.employeeId !== selectedEmp) return false;
+      if (selectedStatus !== 'All' && u.currentStatus !== selectedStatus) return false;
+      return true;
+    });
+  }, [rawUpdates, selectedDate, selectedDept, selectedEmp, selectedStatus]);
+
+  const todos = useMemo(() => {
+    return rawTodos.filter((t) => {
+      if (selectedDept !== 'All' && t.department !== selectedDept) return false;
+      if (selectedEmp !== 'All' && t.employeeId !== selectedEmp) return false;
+      return true;
+    });
+  }, [rawTodos, selectedDept, selectedEmp]);
+
+  const activities = useMemo(() => {
+    return rawActivities.filter((a) => {
+      if (selectedDept !== 'All' && a.department !== selectedDept) return false;
+      if (selectedEmp !== 'All' && a.employeeId !== selectedEmp) return false;
+      if (selectedStatus !== 'All' && a.workStatus !== selectedStatus) return false;
+      if (selectedDate && a.startDate !== selectedDate && a.lastUpdatedDate !== selectedDate) {
+        return false;
+      }
+      return true;
+    });
+  }, [rawActivities, selectedDate, selectedDept, selectedEmp, selectedStatus]);
+
+  const momReminders = useMemo(() => {
+    return rawMomReminders.filter((m) => {
+      if (selectedDept !== 'All' && m.department !== selectedDept) return false;
+      if (selectedEmp !== 'All' && m.assignedEmployeeId !== selectedEmp) return false;
+      return true;
+    });
+  }, [rawMomReminders, selectedDept, selectedEmp]);
+
+  const summary = useMemo(() => {
+    const targetDate = selectedDate || getTodayDateISO();
+    const activeReporting = employees.filter(
+      (e) => e.status === 'Active' && e.role === 'Employee'
+    );
+    const scopedEmps =
+      selectedDept !== 'All'
+        ? activeReporting.filter((e) => e.department === selectedDept)
+        : activeReporting;
+
+    const dateUpdates = rawUpdates.filter((u) => {
+      if (u.submissionDate !== targetDate) return false;
+      if (selectedDept !== 'All' && u.department !== selectedDept) return false;
+      return true;
+    });
+
+    const submittedIds = new Set(dateUpdates.map((u) => u.employeeId));
+    const notSubmittedEmployees = scopedEmps.filter((e) => !submittedIds.has(e.employeeId));
+
+    const deptCounts = {};
+    activeReporting.forEach((e) => {
+      const dept = e.department || 'Unassigned';
+      deptCounts[dept] = (deptCounts[dept] || 0) + 1;
+    });
+
+    return {
+      date: targetDate,
+      totalEmployees: scopedEmps.length,
+      todaySubmissions: dateUpdates.length,
+      notSubmittedCount: notSubmittedEmployees.length,
+      notSubmittedEmployees,
+      completedTasks: dateUpdates.filter((u) => u.currentStatus === 'Completed').length,
+      inProgressTasks: dateUpdates.filter((u) => u.currentStatus === 'In Progress').length,
+      pendingTasks: dateUpdates.filter((u) => u.currentStatus === 'Pending').length,
+      departmentCounts: deptCounts,
+    };
+  }, [employees, rawUpdates, selectedDate, selectedDept]);
+
   const handleCommentAdded = (submissionId, newComments) => {
-    const patch = (list) =>
-      list.map((u) =>
+    setRawUpdates((prev) =>
+      prev.map((u) =>
         u.submissionId === submissionId ? { ...u, managementComments: newComments } : u
-      );
-    setUpdates(patch);
-    setAllUpdatesForDept(patch);
+      )
+    );
     setActiveReport((prev) =>
       prev && prev.submissionId === submissionId
         ? { ...prev, managementComments: newComments }
         : prev
     );
+  };
+
+  const handleDeleteUpdate = async (submissionId) => {
+    if (!window.confirm('Delete this daily work update?')) return;
+    setError('');
+    try {
+      await callApi('deleteDailyUpdate', { submissionId });
+      setRawUpdates((prev) => prev.filter((u) => u.submissionId !== submissionId));
+    } catch (err) {
+      setError(err.message || 'Failed to delete work update.');
+    }
+  };
+
+  const handleDeleteActivity = async (activityId) => {
+    if (!window.confirm('Delete this timed activity and its timeline?')) return;
+    setError('');
+    try {
+      await callApi('deleteActivity', { activityId });
+      setRawActivities((prev) => prev.filter((a) => a.activityId !== activityId));
+    } catch (err) {
+      setError(err.message || 'Failed to delete activity.');
+    }
+  };
+
+  const handleDeleteTodo = async (todoId) => {
+    if (!window.confirm('Delete this To-Do item?')) return;
+    setError('');
+    try {
+      await callApi('deleteTodo', { todoId });
+      setRawTodos((prev) => prev.filter((t) => t.todoId !== todoId));
+    } catch (err) {
+      setError(err.message || 'Failed to delete To-Do item.');
+    }
+  };
+
+  const handleDeleteMomReminder = async (reminderId) => {
+    if (!window.confirm('Delete this MOM reminder?')) return;
+    setError('');
+    try {
+      await callApi('deleteMomReminder', { reminderId });
+      setRawMomReminders((prev) => prev.filter((m) => m.reminderId !== reminderId));
+    } catch (err) {
+      setError(err.message || 'Failed to delete MOM reminder.');
+    }
   };
 
   const handleAssignMom = async (e) => {
@@ -169,7 +260,7 @@ export default function ManagementDashboard({ activeView = 'admin-dashboard' }) 
     );
 
     return reportingEmps.map((emp) => {
-      const empUpdates = allUpdatesForDept.filter((u) => u.employeeId === emp.employeeId);
+      const empUpdates = rawUpdates.filter((u) => u.employeeId === emp.employeeId);
       const submittedOnDate = empUpdates.some((u) => u.submissionDate === checkDate);
       return {
         ...emp,
@@ -180,46 +271,47 @@ export default function ManagementDashboard({ activeView = 'admin-dashboard' }) 
         history: empUpdates,
       };
     });
-  }, [selectedDept, employees, allUpdatesForDept, selectedDate]);
+  }, [selectedDept, employees, rawUpdates, selectedDate]);
 
   const completedCount = updates.filter((u) => u.currentStatus === 'Completed').length;
   const ongoingCount = updates.filter((u) => u.currentStatus === 'In Progress').length;
   const pendingCount = updates.filter((u) => u.currentStatus === 'Pending').length;
+  const scopeLabel = selectedDept === 'All' ? 'Company' : selectedDept;
 
   const statCards = [
     {
       label: 'Total Employees',
-      value: summary?.totalEmployees ?? '—',
+      value: summary.totalEmployees,
       icon: Users,
       accent: 'text-[#0F294A] bg-blue-50',
     },
     {
       label: "Today's Submissions",
-      value: summary?.todaySubmissions ?? '—',
+      value: summary.todaySubmissions,
       icon: FileCheck2,
       accent: 'text-indigo-700 bg-indigo-50',
     },
     {
       label: 'Not Submitted',
-      value: summary?.notSubmittedCount ?? '—',
+      value: summary.notSubmittedCount,
       icon: UserX,
       accent: 'text-rose-700 bg-rose-50',
     },
     {
       label: 'Completed Work',
-      value: summary?.completedTasks ?? '—',
+      value: summary.completedTasks,
       icon: CheckCircle2,
       accent: 'text-emerald-700 bg-emerald-50',
     },
     {
       label: 'Ongoing Work',
-      value: summary?.inProgressTasks ?? '—',
+      value: summary.inProgressTasks,
       icon: Clock3,
       accent: 'text-amber-700 bg-amber-50',
     },
     {
       label: 'Pending Work',
-      value: summary?.pendingTasks ?? '—',
+      value: summary.pendingTasks,
       icon: AlertTriangle,
       accent: 'text-orange-700 bg-orange-50',
     },
@@ -232,7 +324,7 @@ export default function ManagementDashboard({ activeView = 'admin-dashboard' }) 
     'admin-ongoing': 'Ongoing Work (All Employees)',
     'admin-completed': 'Completed Work (All Employees)',
     'admin-pending': 'Pending Work (All Employees)',
-    'admin-reports': 'Download Work Reports',
+    'admin-reports': 'Download Work Reports (CSV & PDF)',
   };
 
   return (
@@ -279,7 +371,9 @@ export default function ManagementDashboard({ activeView = 'admin-dashboard' }) 
                     <Icon className="w-4 h-4" />
                   </span>
                 </div>
-                <div className="mt-3 text-2xl font-bold text-slate-900">{card.value}</div>
+                <div className="mt-3 text-2xl font-bold text-slate-900">
+                  {loading ? '—' : card.value}
+                </div>
               </div>
             );
           })}
@@ -287,7 +381,7 @@ export default function ManagementDashboard({ activeView = 'admin-dashboard' }) 
       )}
 
       {/* Department-Wise Selector & Employee View */}
-      {activeView === 'admin-dashboard' && summary?.departmentCounts && (
+      {activeView === 'admin-dashboard' && (
         <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm space-y-4">
           <div className="flex items-center justify-between">
             <h3 className="text-sm font-bold text-[#0F294A] flex items-center gap-2">
@@ -323,7 +417,11 @@ export default function ManagementDashboard({ activeView = 'admin-dashboard' }) 
                       : 'bg-slate-50 hover:bg-slate-100 text-slate-800 border-slate-200'
                   }`}
                 >
-                  <div className={`text-xs font-medium truncate ${active ? 'text-blue-200' : 'text-slate-500'}`}>
+                  <div
+                    className={`text-xs font-medium truncate ${
+                      active ? 'text-blue-200' : 'text-slate-500'
+                    }`}
+                  >
                     {d.departmentName}
                   </div>
                   <div className="text-lg font-bold mt-0.5">{count}</div>
@@ -332,18 +430,15 @@ export default function ManagementDashboard({ activeView = 'admin-dashboard' }) 
             })}
           </div>
 
-          {/* Selected Department Employee Breakdown */}
           {selectedDept !== 'All' && (
             <div className="pt-4 border-t border-slate-200">
-              <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
-                <div>
-                  <h4 className="text-sm font-bold text-[#0F294A]">
-                    {selectedDept} Department — {selectedDeptEmployees.length} Employee(s)
-                  </h4>
-                  <p className="text-xs text-slate-500">
-                    Click any employee to view their complete daily work history
-                  </p>
-                </div>
+              <div className="mb-3">
+                <h4 className="text-sm font-bold text-[#0F294A]">
+                  {selectedDept} Department — {selectedDeptEmployees.length} Employee(s)
+                </h4>
+                <p className="text-xs text-slate-500">
+                  Click any employee to view their complete daily work history
+                </p>
               </div>
 
               <div className="overflow-x-auto rounded-xl border border-slate-200">
@@ -353,7 +448,9 @@ export default function ManagementDashboard({ activeView = 'admin-dashboard' }) 
                       <th className="py-2.5 px-3 font-semibold">Employee ID</th>
                       <th className="py-2.5 px-3 font-semibold">Employee Name</th>
                       <th className="py-2.5 px-3 font-semibold">Designation</th>
-                      <th className="py-2.5 px-3 font-semibold">Submission Status ({selectedDate || getTodayDateISO()})</th>
+                      <th className="py-2.5 px-3 font-semibold">
+                        Submission Status ({selectedDate || getTodayDateISO()})
+                      </th>
                       <th className="py-2.5 px-3 font-semibold text-center">Completed</th>
                       <th className="py-2.5 px-3 font-semibold text-center">Ongoing</th>
                       <th className="py-2.5 px-3 font-semibold text-center">Pending</th>
@@ -371,7 +468,9 @@ export default function ManagementDashboard({ activeView = 'admin-dashboard' }) 
                       selectedDeptEmployees.map((emp) => (
                         <tr key={emp.employeeId} className="hover:bg-slate-50">
                           <td className="py-2.5 px-3 font-mono text-slate-600">{emp.employeeId}</td>
-                          <td className="py-2.5 px-3 font-semibold text-slate-900">{emp.employeeName}</td>
+                          <td className="py-2.5 px-3 font-semibold text-slate-900">
+                            {emp.employeeName}
+                          </td>
                           <td className="py-2.5 px-3 text-slate-600">{emp.designation}</td>
                           <td className="py-2.5 px-3">
                             {emp.submittedToday ? (
@@ -384,9 +483,15 @@ export default function ManagementDashboard({ activeView = 'admin-dashboard' }) 
                               </span>
                             )}
                           </td>
-                          <td className="py-2.5 px-3 text-center font-bold text-emerald-700">{emp.completedCount}</td>
-                          <td className="py-2.5 px-3 text-center font-bold text-amber-700">{emp.ongoingCount}</td>
-                          <td className="py-2.5 px-3 text-center font-bold text-rose-700">{emp.pendingCount}</td>
+                          <td className="py-2.5 px-3 text-center font-bold text-emerald-700">
+                            {emp.completedCount}
+                          </td>
+                          <td className="py-2.5 px-3 text-center font-bold text-amber-700">
+                            {emp.ongoingCount}
+                          </td>
+                          <td className="py-2.5 px-3 text-center font-bold text-rose-700">
+                            {emp.pendingCount}
+                          </td>
                           <td className="py-2.5 px-3 text-right">
                             <button
                               onClick={() => setHistoryEmployee(emp)}
@@ -409,12 +514,13 @@ export default function ManagementDashboard({ activeView = 'admin-dashboard' }) 
 
       {/* Not Submitted Alert */}
       {activeView === 'admin-dashboard' &&
-        summary?.notSubmittedEmployees &&
+        !loading &&
         summary.notSubmittedEmployees.length > 0 && (
           <div className="bg-rose-50/70 rounded-2xl border border-rose-200 p-5">
             <h3 className="text-sm font-bold text-rose-900 flex items-center gap-2 mb-3">
               <UserX className="w-4 h-4 text-rose-600" />
-              Employees Who Have Not Submitted Reports ({summary.date}) — {summary.notSubmittedEmployees.length}
+              Employees Who Have Not Submitted Reports ({summary.date}) —{' '}
+              {summary.notSubmittedEmployees.length}
             </h3>
             <div className="flex flex-wrap gap-2">
               {summary.notSubmittedEmployees.map((emp) => (
@@ -484,7 +590,11 @@ export default function ManagementDashboard({ activeView = 'admin-dashboard' }) 
           >
             <option value="All">All Employees</option>
             {employees
-              .filter((e) => e.role !== 'Admin')
+              .filter(
+                (e) =>
+                  e.role !== 'Admin' &&
+                  (selectedDept === 'All' || e.department === selectedDept)
+              )
               .map((emp) => (
                 <option key={emp.employeeId} value={emp.employeeId}>
                   {emp.employeeName} ({emp.employeeId})
@@ -512,7 +622,7 @@ export default function ManagementDashboard({ activeView = 'admin-dashboard' }) 
         )}
       </div>
 
-      {/* Download Reports Dedicated Section */}
+      {/* Download Reports Dedicated Section (CSV & PDF) */}
       {activeView === 'admin-reports' && (
         <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
           <div className="bg-white rounded-2xl border border-emerald-200 p-5 shadow-sm flex flex-col justify-between gap-4">
@@ -525,14 +635,24 @@ export default function ManagementDashboard({ activeView = 'admin-dashboard' }) 
                 {completedCount} record(s) matching current filters
               </p>
             </div>
-            <button
-              onClick={() => exportWorkByStatus(updates, 'Completed', selectedDept === 'All' ? 'Company' : selectedDept)}
-              disabled={completedCount === 0}
-              className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-emerald-700 hover:bg-emerald-800 disabled:opacity-50 text-white text-xs font-semibold"
-            >
-              <Download className="w-4 h-4" />
-              Download Completed Work
-            </button>
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                onClick={() => exportWorkByStatus(updates, 'Completed', scopeLabel)}
+                disabled={completedCount === 0}
+                className="inline-flex items-center justify-center gap-1.5 px-3 py-2.5 rounded-xl bg-emerald-50 border border-emerald-300 hover:bg-emerald-100 disabled:opacity-50 text-emerald-900 text-xs font-semibold"
+              >
+                <Download className="w-4 h-4" />
+                Excel CSV
+              </button>
+              <button
+                onClick={() => exportWorkByStatusPDF(updates, 'Completed', scopeLabel)}
+                disabled={completedCount === 0}
+                className="inline-flex items-center justify-center gap-1.5 px-3 py-2.5 rounded-xl bg-emerald-700 hover:bg-emerald-800 disabled:opacity-50 text-white text-xs font-semibold"
+              >
+                <FileText className="w-4 h-4" />
+                PDF
+              </button>
+            </div>
           </div>
 
           <div className="bg-white rounded-2xl border border-amber-200 p-5 shadow-sm flex flex-col justify-between gap-4">
@@ -545,14 +665,24 @@ export default function ManagementDashboard({ activeView = 'admin-dashboard' }) 
                 {ongoingCount} record(s) matching current filters
               </p>
             </div>
-            <button
-              onClick={() => exportWorkByStatus(updates, 'Ongoing', selectedDept === 'All' ? 'Company' : selectedDept)}
-              disabled={ongoingCount === 0}
-              className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-amber-600 hover:bg-amber-700 disabled:opacity-50 text-white text-xs font-semibold"
-            >
-              <Download className="w-4 h-4" />
-              Download Ongoing Work
-            </button>
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                onClick={() => exportWorkByStatus(updates, 'Ongoing', scopeLabel)}
+                disabled={ongoingCount === 0}
+                className="inline-flex items-center justify-center gap-1.5 px-3 py-2.5 rounded-xl bg-amber-50 border border-amber-300 hover:bg-amber-100 disabled:opacity-50 text-amber-900 text-xs font-semibold"
+              >
+                <Download className="w-4 h-4" />
+                Excel CSV
+              </button>
+              <button
+                onClick={() => exportWorkByStatusPDF(updates, 'Ongoing', scopeLabel)}
+                disabled={ongoingCount === 0}
+                className="inline-flex items-center justify-center gap-1.5 px-3 py-2.5 rounded-xl bg-amber-600 hover:bg-amber-700 disabled:opacity-50 text-white text-xs font-semibold"
+              >
+                <FileText className="w-4 h-4" />
+                PDF
+              </button>
+            </div>
           </div>
 
           <div className="bg-white rounded-2xl border border-rose-200 p-5 shadow-sm flex flex-col justify-between gap-4">
@@ -565,14 +695,24 @@ export default function ManagementDashboard({ activeView = 'admin-dashboard' }) 
                 {pendingCount} record(s) matching current filters
               </p>
             </div>
-            <button
-              onClick={() => exportWorkByStatus(updates, 'Pending', selectedDept === 'All' ? 'Company' : selectedDept)}
-              disabled={pendingCount === 0}
-              className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-rose-700 hover:bg-rose-800 disabled:opacity-50 text-white text-xs font-semibold"
-            >
-              <Download className="w-4 h-4" />
-              Download Pending Work
-            </button>
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                onClick={() => exportWorkByStatus(updates, 'Pending', scopeLabel)}
+                disabled={pendingCount === 0}
+                className="inline-flex items-center justify-center gap-1.5 px-3 py-2.5 rounded-xl bg-rose-50 border border-rose-300 hover:bg-rose-100 disabled:opacity-50 text-rose-900 text-xs font-semibold"
+              >
+                <Download className="w-4 h-4" />
+                Excel CSV
+              </button>
+              <button
+                onClick={() => exportWorkByStatusPDF(updates, 'Pending', scopeLabel)}
+                disabled={pendingCount === 0}
+                className="inline-flex items-center justify-center gap-1.5 px-3 py-2.5 rounded-xl bg-rose-700 hover:bg-rose-800 disabled:opacity-50 text-white text-xs font-semibold"
+              >
+                <FileText className="w-4 h-4" />
+                PDF
+              </button>
+            </div>
           </div>
         </div>
       )}
@@ -596,16 +736,21 @@ export default function ManagementDashboard({ activeView = 'admin-dashboard' }) 
                   <th className="py-3 px-4 font-semibold">Priority</th>
                   <th className="py-3 px-4 font-semibold">Due Date</th>
                   <th className="py-3 px-4 font-semibold">Status</th>
+                  <th className="py-3 px-4 font-semibold text-right">Delete</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
                 {loading ? (
                   <tr>
-                    <td colSpan={6} className="py-8 text-center text-slate-500">Loading...</td>
+                    <td colSpan={7} className="py-8 text-center text-slate-500">
+                      Loading...
+                    </td>
                   </tr>
                 ) : todos.length === 0 ? (
                   <tr>
-                    <td colSpan={6} className="py-8 text-center text-slate-500">No To-Do items found.</td>
+                    <td colSpan={7} className="py-8 text-center text-slate-500">
+                      No To-Do items found.
+                    </td>
                   </tr>
                 ) : (
                   todos.map((t) => (
@@ -624,6 +769,15 @@ export default function ManagementDashboard({ activeView = 'admin-dashboard' }) 
                       <td className="py-3 px-4">
                         <StatusBadge status={t.status} />
                       </td>
+                      <td className="py-3 px-4 text-right">
+                        <button
+                          onClick={() => handleDeleteTodo(t.todoId)}
+                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-rose-200 text-xs font-semibold text-rose-700 hover:bg-rose-50"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                          Delete
+                        </button>
+                      </td>
                     </tr>
                   ))
                 )}
@@ -641,28 +795,52 @@ export default function ManagementDashboard({ activeView = 'admin-dashboard' }) 
             {activeView !== 'admin-reports' && (
               <div className="flex flex-wrap gap-2">
                 <button
-                  onClick={() => exportWorkByStatus(updates, 'Completed', selectedDept === 'All' ? 'Company' : selectedDept)}
+                  onClick={() => exportWorkByStatus(updates, 'Completed', scopeLabel)}
                   disabled={completedCount === 0}
-                  className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border border-emerald-200 bg-emerald-50 text-emerald-800 text-xs font-semibold disabled:opacity-40"
+                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-emerald-200 bg-emerald-50 text-emerald-800 text-xs font-semibold disabled:opacity-40"
                 >
                   <Download className="w-3.5 h-3.5" />
-                  Completed ({completedCount})
+                  Completed CSV ({completedCount})
                 </button>
                 <button
-                  onClick={() => exportWorkByStatus(updates, 'Ongoing', selectedDept === 'All' ? 'Company' : selectedDept)}
+                  onClick={() => exportWorkByStatusPDF(updates, 'Completed', scopeLabel)}
+                  disabled={completedCount === 0}
+                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-emerald-700 text-white text-xs font-semibold disabled:opacity-40"
+                >
+                  <FileText className="w-3.5 h-3.5" />
+                  PDF
+                </button>
+                <button
+                  onClick={() => exportWorkByStatus(updates, 'Ongoing', scopeLabel)}
                   disabled={ongoingCount === 0}
-                  className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border border-amber-200 bg-amber-50 text-amber-800 text-xs font-semibold disabled:opacity-40"
+                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-amber-200 bg-amber-50 text-amber-800 text-xs font-semibold disabled:opacity-40"
                 >
                   <Download className="w-3.5 h-3.5" />
-                  Ongoing ({ongoingCount})
+                  Ongoing CSV ({ongoingCount})
                 </button>
                 <button
-                  onClick={() => exportWorkByStatus(updates, 'Pending', selectedDept === 'All' ? 'Company' : selectedDept)}
+                  onClick={() => exportWorkByStatusPDF(updates, 'Ongoing', scopeLabel)}
+                  disabled={ongoingCount === 0}
+                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-amber-600 text-white text-xs font-semibold disabled:opacity-40"
+                >
+                  <FileText className="w-3.5 h-3.5" />
+                  PDF
+                </button>
+                <button
+                  onClick={() => exportWorkByStatus(updates, 'Pending', scopeLabel)}
                   disabled={pendingCount === 0}
-                  className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border border-rose-200 bg-rose-50 text-rose-800 text-xs font-semibold disabled:opacity-40"
+                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-rose-200 bg-rose-50 text-rose-800 text-xs font-semibold disabled:opacity-40"
                 >
                   <Download className="w-3.5 h-3.5" />
-                  Pending ({pendingCount})
+                  Pending CSV ({pendingCount})
+                </button>
+                <button
+                  onClick={() => exportWorkByStatusPDF(updates, 'Pending', scopeLabel)}
+                  disabled={pendingCount === 0}
+                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-rose-700 text-white text-xs font-semibold disabled:opacity-40"
+                >
+                  <FileText className="w-3.5 h-3.5" />
+                  PDF
                 </button>
               </div>
             )}
@@ -678,7 +856,7 @@ export default function ManagementDashboard({ activeView = 'admin-dashboard' }) 
                   <th className="py-3 px-4 font-semibold">Category</th>
                   <th className="py-3 px-4 font-semibold">Task &amp; Work Completed</th>
                   <th className="py-3 px-4 font-semibold">Status</th>
-                  <th className="py-3 px-4 font-semibold text-right">Action</th>
+                  <th className="py-3 px-4 font-semibold text-right">Actions</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
@@ -699,7 +877,7 @@ export default function ManagementDashboard({ activeView = 'admin-dashboard' }) 
                     <tr key={u.submissionId} className="hover:bg-slate-50/80 align-top">
                       <td className="py-3.5 px-4 whitespace-nowrap text-xs text-slate-600">
                         <div className="font-semibold text-slate-800">{u.submissionDate}</div>
-                        <div className="text-slate-400">{u.submissionTime}</div>
+                        <div className="text-slate-400">{formatTime12h(u.submissionTime)}</div>
                       </td>
                       <td className="py-3.5 px-4 whitespace-nowrap">
                         <div className="font-semibold text-slate-900 text-xs">{u.employeeName}</div>
@@ -726,12 +904,19 @@ export default function ManagementDashboard({ activeView = 'admin-dashboard' }) 
                       <td className="py-3.5 px-4 whitespace-nowrap">
                         <StatusBadge status={u.currentStatus} />
                       </td>
-                      <td className="py-3.5 px-4 whitespace-nowrap text-right">
+                      <td className="py-3.5 px-4 whitespace-nowrap text-right space-x-1.5">
                         <button
                           onClick={() => setActiveReport(u)}
-                          className="px-3 py-1.5 rounded-lg bg-[#0F294A]/10 hover:bg-[#0F294A] text-[#0F294A] hover:text-white text-xs font-semibold transition-colors"
+                          className="px-2.5 py-1.5 rounded-lg bg-[#0F294A]/10 hover:bg-[#0F294A] text-[#0F294A] hover:text-white text-xs font-semibold transition-colors"
                         >
                           View / Comment
+                        </button>
+                        <button
+                          onClick={() => handleDeleteUpdate(u.submissionId)}
+                          className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-rose-200 text-xs font-semibold text-rose-700 hover:bg-rose-50"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                          Delete
                         </button>
                       </td>
                     </tr>
@@ -743,86 +928,19 @@ export default function ManagementDashboard({ activeView = 'admin-dashboard' }) 
         </div>
       )}
 
-      {/* Employee History Modal (from Department-wise Employee View) */}
-      {historyEmployee && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60">
-          <div className="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-3xl max-h-[88vh] flex flex-col overflow-hidden animate-fade-in">
-            <div className="px-6 py-4 bg-[#0F294A] text-white flex items-center justify-between">
-              <div>
-                <h3 className="text-base font-bold">
-                  {historyEmployee.employeeName} ({historyEmployee.employeeId})
-                </h3>
-                <p className="text-xs text-blue-200">
-                  {historyEmployee.department} • {historyEmployee.designation} — Complete Work History
-                </p>
-              </div>
-              <button
-                onClick={() => setHistoryEmployee(null)}
-                className="p-1.5 rounded-lg text-blue-200 hover:text-white hover:bg-white/10"
-              >
-                <X className="w-5 h-5" />
-              </button>
-            </div>
-            <div className="p-6 overflow-y-auto space-y-3">
-              {historyEmployee.history.length === 0 ? (
-                <p className="text-sm text-slate-500 text-center py-6">
-                  No daily work updates submitted yet.
-                </p>
-              ) : (
-                historyEmployee.history.map((item) => (
-                  <div
-                    key={item.submissionId}
-                    className="p-4 rounded-xl border border-slate-200 bg-slate-50 space-y-1.5 text-xs"
-                  >
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="font-semibold text-slate-700">
-                        {item.submissionDate} • {item.submissionTime} ({item.workCategory})
-                      </span>
-                      <StatusBadge status={item.currentStatus} />
-                    </div>
-                    <div className="font-bold text-slate-900 text-sm">{item.taskDescription}</div>
-                    <div className="text-slate-700">
-                      <span className="font-semibold">Completed:</span> {item.workCompleted}
-                    </div>
-                    {item.workPending && (
-                      <div className="text-slate-700">
-                        <span className="font-semibold">Pending:</span> {item.workPending}
-                      </div>
-                    )}
-                    {item.tomorrowsPlannedWork && (
-                      <div className="text-slate-700">
-                        <span className="font-semibold">Tomorrow&apos;s Plan:</span> {item.tomorrowsPlannedWork}
-                      </div>
-                    )}
-                  </div>
-                ))
-              )}
-            </div>
-          </div>
-        </div>
-      )}
-
-      <ReportDetailModal
-        report={activeReport}
-        onClose={() => setActiveReport(null)}
-        onCommentAdded={handleCommentAdded}
-      />
-
       {/* Employee Timed Activities & Duration Monitoring */}
       {(activeView === 'admin-dashboard' ||
         activeView === 'admin-ongoing' ||
         activeView === 'admin-completed' ||
         activeView === 'admin-pending') && (
         <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
-          <div className="px-6 py-4 border-b border-slate-200 flex items-center justify-between">
-            <div>
-              <h3 className="text-base font-bold text-[#0F294A]">
-                Employee Timed Work Activities ({activities.length})
-              </h3>
-              <p className="text-xs text-slate-500">
-                Automatic IST start, update, end timestamps and total duration
-              </p>
-            </div>
+          <div className="px-6 py-4 border-b border-slate-200">
+            <h3 className="text-base font-bold text-[#0F294A]">
+              Employee Timed Work Activities ({activities.length})
+            </h3>
+            <p className="text-xs text-slate-500">
+              Automatic IST start, update, end timestamps and total duration
+            </p>
           </div>
           <div className="overflow-x-auto">
             <table className="w-full text-left border-collapse text-xs">
@@ -836,7 +954,7 @@ export default function ManagementDashboard({ activeView = 'admin-dashboard' }) 
                   <th className="py-3 px-4 font-semibold">Last Updated</th>
                   <th className="py-3 px-4 font-semibold">Duration</th>
                   <th className="py-3 px-4 font-semibold">Status</th>
-                  <th className="py-3 px-4 font-semibold text-right">Timeline</th>
+                  <th className="py-3 px-4 font-semibold text-right">Actions</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
@@ -875,12 +993,19 @@ export default function ManagementDashboard({ activeView = 'admin-dashboard' }) 
                       <td className="py-3 px-4 whitespace-nowrap">
                         <StatusBadge status={a.workStatus} />
                       </td>
-                      <td className="py-3 px-4 text-right whitespace-nowrap">
+                      <td className="py-3 px-4 text-right whitespace-nowrap space-x-1.5">
                         <button
                           onClick={() => setActiveTimeline(a)}
                           className="px-2.5 py-1 rounded-lg bg-[#0F294A]/10 hover:bg-[#0F294A] text-[#0F294A] hover:text-white font-semibold transition-colors"
                         >
                           Timeline ({a.progressHistory?.length || 0})
+                        </button>
+                        <button
+                          onClick={() => handleDeleteActivity(a.activityId)}
+                          className="inline-flex items-center gap-1 px-2 py-1 rounded-lg border border-rose-200 text-rose-700 hover:bg-rose-50 font-semibold"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                          Delete
                         </button>
                       </td>
                     </tr>
@@ -927,22 +1052,27 @@ export default function ManagementDashboard({ activeView = 'admin-dashboard' }) 
                   <th className="py-3 px-4 font-semibold">Target Date</th>
                   <th className="py-3 px-4 font-semibold">Acknowledgement</th>
                   <th className="py-3 px-4 font-semibold">Task Status</th>
+                  <th className="py-3 px-4 font-semibold text-right">Delete</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
                 {momReminders.length === 0 ? (
                   <tr>
-                    <td colSpan={6} className="py-6 text-center text-slate-500">
+                    <td colSpan={7} className="py-6 text-center text-slate-500">
                       No MOM reminders assigned yet.
                     </td>
                   </tr>
                 ) : (
                   momReminders.map((m) => (
                     <tr key={m.reminderId} className="hover:bg-slate-50">
-                      <td className="py-3 px-4 font-mono text-slate-700 whitespace-nowrap">{m.momId}</td>
+                      <td className="py-3 px-4 font-mono text-slate-700 whitespace-nowrap">
+                        {m.momId}
+                      </td>
                       <td className="py-3 px-4 whitespace-nowrap">
                         <div className="font-semibold text-slate-900">{m.assignedEmployeeName}</div>
-                        <div className="text-[11px] text-slate-500">{m.department || m.assignedEmployeeId}</div>
+                        <div className="text-[11px] text-slate-500">
+                          {m.department || m.assignedEmployeeId}
+                        </div>
                       </td>
                       <td className="py-3 px-4 max-w-sm">
                         <div className="font-semibold text-slate-900">{m.actionPoint}</div>
@@ -972,11 +1102,81 @@ export default function ManagementDashboard({ activeView = 'admin-dashboard' }) 
                       <td className="py-3 px-4 whitespace-nowrap">
                         <StatusBadge status={m.taskStatus} />
                       </td>
+                      <td className="py-3 px-4 text-right whitespace-nowrap">
+                        <button
+                          onClick={() => handleDeleteMomReminder(m.reminderId)}
+                          className="inline-flex items-center gap-1 px-2 py-1 rounded-lg border border-rose-200 text-rose-700 hover:bg-rose-50 font-semibold"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                          Delete
+                        </button>
+                      </td>
                     </tr>
                   ))
                 )}
               </tbody>
             </table>
+          </div>
+        </div>
+      )}
+
+      {/* Employee History Modal */}
+      {historyEmployee && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60">
+          <div className="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-3xl max-h-[88vh] flex flex-col overflow-hidden animate-fade-in">
+            <div className="px-6 py-4 bg-[#0F294A] text-white flex items-center justify-between">
+              <div>
+                <h3 className="text-base font-bold">
+                  {historyEmployee.employeeName} ({historyEmployee.employeeId})
+                </h3>
+                <p className="text-xs text-blue-200">
+                  {historyEmployee.department} • {historyEmployee.designation} — Complete Work History
+                </p>
+              </div>
+              <button
+                onClick={() => setHistoryEmployee(null)}
+                className="p-1.5 rounded-lg text-blue-200 hover:text-white hover:bg-white/10"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+            <div className="p-6 overflow-y-auto space-y-3">
+              {historyEmployee.history.length === 0 ? (
+                <p className="text-sm text-slate-500 text-center py-6">
+                  No daily work updates submitted yet.
+                </p>
+              ) : (
+                historyEmployee.history.map((item) => (
+                  <div
+                    key={item.submissionId}
+                    className="p-4 rounded-xl border border-slate-200 bg-slate-50 space-y-1.5 text-xs"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-semibold text-slate-700">
+                        {item.submissionDate} • {formatTime12h(item.submissionTime)} (
+                        {item.workCategory})
+                      </span>
+                      <StatusBadge status={item.currentStatus} />
+                    </div>
+                    <div className="font-bold text-slate-900 text-sm">{item.taskDescription}</div>
+                    <div className="text-slate-700">
+                      <span className="font-semibold">Completed:</span> {item.workCompleted}
+                    </div>
+                    {item.workPending && (
+                      <div className="text-slate-700">
+                        <span className="font-semibold">Pending:</span> {item.workPending}
+                      </div>
+                    )}
+                    {item.tomorrowsPlannedWork && (
+                      <div className="text-slate-700">
+                        <span className="font-semibold">Tomorrow&apos;s Plan:</span>{' '}
+                        {item.tomorrowsPlannedWork}
+                      </div>
+                    )}
+                  </div>
+                ))
+              )}
+            </div>
           </div>
         </div>
       )}
@@ -989,7 +1189,8 @@ export default function ManagementDashboard({ activeView = 'admin-dashboard' }) 
               <div>
                 <h3 className="text-base font-bold">{activeTimeline.workTitle}</h3>
                 <p className="text-xs text-blue-200">
-                  {activeTimeline.employeeName} • {activeTimeline.totalDuration || activeTimeline.workStatus}
+                  {activeTimeline.employeeName} •{' '}
+                  {activeTimeline.totalDuration || activeTimeline.workStatus}
                 </p>
               </div>
               <button
@@ -1001,10 +1202,15 @@ export default function ManagementDashboard({ activeView = 'admin-dashboard' }) 
             </div>
             <div className="p-6 max-h-[65vh] overflow-y-auto space-y-2.5">
               {(activeTimeline.progressHistory || []).length === 0 ? (
-                <p className="text-xs text-slate-500 text-center py-4">No progress updates yet.</p>
+                <p className="text-xs text-slate-500 text-center py-4">
+                  No progress updates yet.
+                </p>
               ) : (
                 activeTimeline.progressHistory.map((p) => (
-                  <div key={p.progressId} className="p-3 rounded-xl bg-slate-50 border border-slate-200 text-xs">
+                  <div
+                    key={p.progressId}
+                    className="p-3 rounded-xl bg-slate-50 border border-slate-200 text-xs"
+                  >
                     <div className="font-mono font-semibold text-[#0F294A]">
                       {p.updateDate} • {formatTime12h(p.updateTime)}
                     </div>
@@ -1043,7 +1249,9 @@ export default function ManagementDashboard({ activeView = 'admin-dashboard' }) 
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-semibold text-slate-600 mb-1">Target Date *</label>
+                  <label className="block text-xs font-semibold text-slate-600 mb-1">
+                    Target Date *
+                  </label>
                   <input
                     type="date"
                     required
@@ -1054,7 +1262,9 @@ export default function ManagementDashboard({ activeView = 'admin-dashboard' }) 
                 </div>
               </div>
               <div>
-                <label className="block text-xs font-semibold text-slate-600 mb-1">Assign to Employee *</label>
+                <label className="block text-xs font-semibold text-slate-600 mb-1">
+                  Assign to Employee *
+                </label>
                 <select
                   required
                   value={momForm.assignedEmployeeId}
@@ -1072,7 +1282,9 @@ export default function ManagementDashboard({ activeView = 'admin-dashboard' }) 
                 </select>
               </div>
               <div>
-                <label className="block text-xs font-semibold text-slate-600 mb-1">MOM Discussion Point</label>
+                <label className="block text-xs font-semibold text-slate-600 mb-1">
+                  MOM Discussion Point
+                </label>
                 <input
                   type="text"
                   value={momForm.discussionPoint}
@@ -1082,7 +1294,9 @@ export default function ManagementDashboard({ activeView = 'admin-dashboard' }) 
                 />
               </div>
               <div>
-                <label className="block text-xs font-semibold text-slate-600 mb-1">Assigned Action Point *</label>
+                <label className="block text-xs font-semibold text-slate-600 mb-1">
+                  Assigned Action Point *
+                </label>
                 <textarea
                   rows={2}
                   required
@@ -1112,6 +1326,12 @@ export default function ManagementDashboard({ activeView = 'admin-dashboard' }) 
           </div>
         </div>
       )}
+
+      <ReportDetailModal
+        report={activeReport}
+        onClose={() => setActiveReport(null)}
+        onCommentAdded={handleCommentAdded}
+      />
     </div>
   );
 }

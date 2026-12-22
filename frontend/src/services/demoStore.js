@@ -871,6 +871,63 @@ export async function demoRequest(action, payload = {}, token = null) {
       return { success: true, unreadCount: notifications.length, notifications };
     }
 
+    case 'getDashboardBundle': {
+      const [deptsRes, empsRes, updRes, todoRes, actRes, momRes, notifRes] = await Promise.all([
+        demoRequest('getDepartments', {}, token),
+        demoRequest('getEmployees', {}, token),
+        demoRequest('getDailyUpdates', {}, token),
+        demoRequest('getTodos', {}, token),
+        demoRequest('getActivities', {}, token),
+        demoRequest('getMomReminders', {}, token),
+        demoRequest('getNotifications', {}, token),
+      ]);
+      return {
+        success: true,
+        bundle: {
+          departments: deptsRes.departments || [],
+          employees: empsRes.employees || [],
+          updates: updRes.updates || [],
+          todos: todoRes.todos || [],
+          activities: actRes.activities || [],
+          momReminders: momRes.reminders || [],
+          notifications: notifRes.notifications || [],
+        },
+      };
+    }
+
+    case 'deleteDailyUpdate': {
+      const idx = db.updates.findIndex((u) => u.submissionId === payload.submissionId);
+      if (idx === -1) throw new Error('Work update not found.');
+      if (!isAdmin && db.updates[idx].employeeId !== currentUser.employeeId) {
+        throw new Error('Forbidden');
+      }
+      db.updates.splice(idx, 1);
+      saveDb(db);
+      return { success: true };
+    }
+
+    case 'deleteActivity': {
+      db.activities = db.activities || [];
+      const idx = db.activities.findIndex((a) => a.activityId === payload.activityId);
+      if (idx === -1) throw new Error('Activity not found.');
+      if (!isAdmin && db.activities[idx].employeeId !== currentUser.employeeId) {
+        throw new Error('Forbidden');
+      }
+      db.activities.splice(idx, 1);
+      saveDb(db);
+      return { success: true };
+    }
+
+    case 'deleteMomReminder': {
+      if (!isAdmin) throw new Error('Forbidden');
+      db.momReminders = db.momReminders || [];
+      const idx = db.momReminders.findIndex((r) => r.reminderId === payload.reminderId);
+      if (idx === -1) throw new Error('MOM Reminder not found.');
+      db.momReminders.splice(idx, 1);
+      saveDb(db);
+      return { success: true };
+    }
+
     default:
       throw new Error(`Unknown action: ${action}`);
   }

@@ -164,6 +164,7 @@ function doGet(e) {
  * HTTP POST handler - main API router
  */
 function doPost(e) {
+  REQUEST_SHEET_CACHE_ = {};
   try {
     ensureDatabaseInitialized_();
 
@@ -279,6 +280,18 @@ function doPost(e) {
 
       case 'getNotifications':
         return jsonResponse_(handleGetNotifications_(activeUser));
+
+      case 'getDashboardBundle':
+        return jsonResponse_(handleGetDashboardBundle_(activeUser));
+
+      case 'deleteDailyUpdate':
+        return jsonResponse_(handleDeleteDailyUpdate_(activeUser, body));
+
+      case 'deleteActivity':
+        return jsonResponse_(handleDeleteActivity_(activeUser, body));
+
+      case 'deleteMomReminder':
+        return jsonResponse_(handleDeleteMomReminder_(activeUser, body));
 
       default:
         return jsonResponse_({ success: false, error: 'Unknown action: ' + action });
@@ -1892,11 +1905,107 @@ function handleGetNotifications_(user) {
 }
 
 /* ==========================================================================
+ * FAST SINGLE-CALL DASHBOARD BUNDLE & DELETE HANDLERS
+ * ========================================================================== */
+
+function handleGetDashboardBundle_(user) {
+  const depts = handleGetDepartments_(user).departments || [];
+  const emps = handleGetEmployees_(user, {}).employees || [];
+  const updates = handleGetDailyUpdates_(user, {}).updates || [];
+  const todos = handleGetTodos_(user, {}).todos || [];
+  const activities = handleGetActivities_(user, {}).activities || [];
+  const reminders = handleGetMomReminders_(user, {}).reminders || [];
+  const notifs = handleGetNotifications_(user).notifications || [];
+
+  return {
+    success: true,
+    bundle: {
+      departments: depts,
+      employees: emps,
+      updates: updates,
+      todos: todos,
+      activities: activities,
+      momReminders: reminders,
+      notifications: notifs
+    }
+  };
+}
+
+function handleDeleteDailyUpdate_(user, body) {
+  const submissionId = String(body.submissionId || '').trim();
+  if (!submissionId) return { success: false, error: 'Submission ID is required.' };
+
+  const sheet = findSheetByName_(getSpreadsheet_(), SHEETS.DAILY_UPDATES);
+  const rows = getSheetObjects_(SHEETS.DAILY_UPDATES);
+  const target = rows.find(function (r) { return r['Submission ID'] === submissionId; });
+  if (!target) return { success: false, error: 'Work update not found.' };
+
+  if (!isAdmin_(user) && target['Employee ID'] !== user['Employee ID']) {
+    return { success: false, error: 'Forbidden: You can only delete your own work updates.' };
+  }
+
+  sheet.deleteRow(target._row);
+  REQUEST_SHEET_CACHE_ = {};
+  return { success: true, message: 'Work update deleted.' };
+}
+
+function handleDeleteActivity_(user, body) {
+  const activityId = String(body.activityId || '').trim();
+  if (!activityId) return { success: false, error: 'Activity ID is required.' };
+
+  const ss = getSpreadsheet_();
+  const actSheet = findSheetByName_(ss, SHEETS.DAILY_ACTIVITIES);
+  const rows = getSheetObjects_(SHEETS.DAILY_ACTIVITIES);
+  const target = rows.find(function (r) { return r['Activity ID'] === activityId; });
+  if (!target) return { success: false, error: 'Activity not found.' };
+
+  if (!isAdmin_(user) && target['Employee ID'] !== user['Employee ID']) {
+    return { success: false, error: 'Forbidden: You can only delete your own activities.' };
+  }
+
+  actSheet.deleteRow(target._row);
+
+  // Also remove matching Work_Progress_History rows bottom-up
+  const histSheet = findSheetByName_(ss, SHEETS.WORK_PROGRESS_HISTORY);
+  const histRows = getSheetObjects_(SHEETS.WORK_PROGRESS_HISTORY);
+  for (var i = histRows.length - 1; i >= 0; i--) {
+    if (histRows[i]['Activity ID'] === activityId) {
+      histSheet.deleteRow(histRows[i]._row);
+    }
+  }
+
+  REQUEST_SHEET_CACHE_ = {};
+  return { success: true, message: 'Activity deleted.' };
+}
+
+function handleDeleteMomReminder_(user, body) {
+  if (!isAdmin_(user)) {
+    return { success: false, error: 'Forbidden: Only Admin can delete MOM reminders.' };
+  }
+  const reminderId = String(body.reminderId || '').trim();
+  if (!reminderId) return { success: false, error: 'Reminder ID is required.' };
+
+  const sheet = findSheetByName_(getSpreadsheet_(), SHEETS.MOM_REMINDERS);
+  const rows = getSheetObjects_(SHEETS.MOM_REMINDERS);
+  const target = rows.find(function (r) { return r['Reminder ID'] === reminderId; });
+  if (!target) return { success: false, error: 'MOM Reminder not found.' };
+
+  sheet.deleteRow(target._row);
+  REQUEST_SHEET_CACHE_ = {};
+  return { success: true, message: 'MOM Reminder deleted.' };
+}
+
+/* ==========================================================================
  * HELPERS
  * ========================================================================== */
 
+let REQUEST_SHEET_CACHE_ = {};
+
 function getSheetObjects_(sheetName) {
-  const sheet = getSpreadsheet_().getSheetByName(sheetName);
+  if (REQUEST_SHEET_CACHE_[sheetName]) {
+    return REQUEST_SHEET_CACHE_[sheetName];
+  }
+  const sheet = findSheetByName_(getSpreadsheet_(), sheetName);
   if (!sheet || sheet.getLastRow() <= 1) return [];
   const data = sheet.getDataRange().getValues();
   const headers = data[0];
@@ -1908,6 +2017,7 @@ function getSheetObjects_(sheetName) {
     }
     rows.push(obj);
   }
+  REQUEST_SHEET_CACHE_[sheetName] = rows;
   return rows;
 }
 
