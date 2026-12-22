@@ -102,9 +102,8 @@ export default function LoginPage() {
           {isDemoMode() && (
             <div className="pt-3 border-t border-slate-200 text-xs text-slate-500 space-y-1">
               <div className="font-semibold text-slate-700">Demo Mode Starter Logins:</div>
-              <div>MD: <code>md</code> / <code>Md@12345</code> • PD: <code>pd</code> / <code>Pd@12345</code></div>
-              <div>Dept Head: <code>project.head</code> / <code>Head@123</code></div>
-              <div>Employee: <code>emp.project1</code> / <code>Emp@1234</code> • Admin: <code>admin</code> / <code>Admin@123</code></div>
+              <div>Admin: <code>admin</code> / <code>Admin@123</code></div>
+              <div>Employee: <code>emp.project1</code> / <code>Emp@1234</code></div>
             </div>
           )}
         </form>

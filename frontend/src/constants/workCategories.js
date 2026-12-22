@@ -24,28 +24,12 @@ export function getCategoriesForDepartment(department) {
 
 export const STATUS_OPTIONS = ['Completed', 'In Progress', 'Pending'];
 
-export const ROLE_OPTIONS = [
-  'Employee',
-  'Department Head',
-  'PD',
-  'Plant Director',
-  'JMD',
-  'MD',
-  'Management',
-  'Admin',
-];
+export const ROLE_OPTIONS = ['Employee', 'Admin'];
 
-export const EXECUTIVE_ROLES = [
-  'MD',
-  'JMD',
-  'PD',
-  'Plant Director',
-  'Management',
-  'Admin',
-];
+export const PRIORITY_OPTIONS = ['High', 'Medium', 'Low'];
 
-export function isExecutiveRole(role) {
-  return EXECUTIVE_ROLES.includes(role);
+export function isAdminRole(role) {
+  return role === 'Admin';
 }
 
 export function getTodayDateISO() {

@@ -1,24 +1,10 @@
 /**
  * Local in-memory / localStorage demo store that mirrors the Google Apps Script backend.
  * Used ONLY when VITE_APPS_SCRIPT_URL is not configured or VITE_USE_DEMO_MODE=true.
+ * Only two login types exist: Admin and Employee.
  */
 
-import { isExecutiveRole } from '../constants/workCategories';
-
-const DEMO_DB_KEY = 'saravanan_demo_db_v1';
-
-function isExemptFromDailyWork(emp) {
-  if (isExecutiveRole(emp.role)) return true;
-  const d = String(emp.designation || '').trim().toLowerCase();
-  return [
-    'managing director',
-    'joint managing director',
-    'plant director',
-    'project director',
-    'management',
-    'administrator',
-  ].includes(d);
-}
+const DEMO_DB_KEY = 'saravanan_demo_db_v2';
 
 const DEFAULT_DEPTS = [
   'Tendering',
@@ -39,7 +25,7 @@ function createInitialDb() {
   const departments = DEFAULT_DEPTS.map((name, i) => ({
     departmentId: `DEPT-${String(i + 1).padStart(3, '0')}`,
     departmentName: name,
-    departmentHead: name === 'Project' ? 'Ramesh Kumar' : '',
+    departmentHead: '',
     status: 'Active',
   }));
 
@@ -51,62 +37,40 @@ function createInitialDb() {
       designation: 'Administrator',
       username: 'admin',
       password: 'Admin@123',
-      reportingManager: 'MD',
+      reportingManager: '-',
       status: 'Active',
       role: 'Admin',
     },
     {
       employeeId: 'EMP-002',
-      employeeName: 'Saravanan (Managing Director)',
-      department: 'Project',
-      designation: 'Managing Director',
-      username: 'md',
-      password: 'Md@12345',
-      reportingManager: '-',
-      status: 'Active',
-      role: 'MD',
-    },
-    {
-      employeeId: 'EMP-003',
-      employeeName: 'Project Director',
-      department: 'Project',
-      designation: 'Project Director',
-      username: 'pd',
-      password: 'Pd@12345',
-      reportingManager: 'MD',
-      status: 'Active',
-      role: 'PD',
-    },
-    {
-      employeeId: 'EMP-004',
-      employeeName: 'Ramesh Kumar',
-      department: 'Project',
-      designation: 'Project Head',
-      username: 'project.head',
-      password: 'Head@123',
-      reportingManager: 'PD',
-      status: 'Active',
-      role: 'Department Head',
-    },
-    {
-      employeeId: 'EMP-005',
       employeeName: 'Arun Prakash',
       department: 'Project',
       designation: 'Project Engineer',
       username: 'emp.project1',
       password: 'Emp@1234',
-      reportingManager: 'Ramesh Kumar',
+      reportingManager: 'Admin',
       status: 'Active',
       role: 'Employee',
     },
     {
-      employeeId: 'EMP-006',
+      employeeId: 'EMP-003',
       employeeName: 'Karthik S',
       department: 'Design',
       designation: 'Design Engineer',
       username: 'karthik.design',
       password: 'Emp@1234',
-      reportingManager: 'PD',
+      reportingManager: 'Admin',
+      status: 'Active',
+      role: 'Employee',
+    },
+    {
+      employeeId: 'EMP-004',
+      employeeName: 'Suresh Kumar',
+      department: 'Tendering',
+      designation: 'Tendering Engineer',
+      username: 'suresh.tender',
+      password: 'Emp@1234',
+      reportingManager: 'Admin',
       status: 'Active',
       role: 'Employee',
     },
@@ -117,7 +81,7 @@ function createInitialDb() {
       submissionId: 'SUB-DEMO-001',
       submissionDate: today,
       submissionTime: '17:30:00',
-      employeeId: 'EMP-005',
+      employeeId: 'EMP-002',
       employeeName: 'Arun Prakash',
       department: 'Project',
       workCategory: 'BOQ',
@@ -133,7 +97,7 @@ function createInitialDb() {
       submissionId: 'SUB-DEMO-002',
       submissionDate: yesterday,
       submissionTime: '18:05:00',
-      employeeId: 'EMP-005',
+      employeeId: 'EMP-002',
       employeeName: 'Arun Prakash',
       department: 'Project',
       workCategory: 'Material Supply',
@@ -143,11 +107,54 @@ function createInitialDb() {
       currentStatus: 'Completed',
       remarks: 'E-way bill and LR shared with client.',
       tomorrowsPlannedWork: 'Start LT Panel BOQ verification.',
-      managementComments: '[PD - Project Director (' + yesterday + ' 18:30)]: Good turnaround on dispatch.',
+      managementComments: '[Admin - System Administrator (' + yesterday + ' 18:30)]: Good turnaround on dispatch.',
+    },
+    {
+      submissionId: 'SUB-DEMO-003',
+      submissionDate: today,
+      submissionTime: '16:45:00',
+      employeeId: 'EMP-003',
+      employeeName: 'Karthik S',
+      department: 'Design',
+      workCategory: 'Documentation',
+      taskDescription: 'GA Drawing revision for 11kV VCB Panel',
+      workCompleted: 'Updated dimensional layout and relay cutout details.',
+      workPending: 'Customer approval sign-off.',
+      currentStatus: 'Pending',
+      remarks: 'Sent drawing Rev-02 to client.',
+      tomorrowsPlannedWork: 'Follow up for GA approval.',
+      managementComments: '',
     },
   ];
 
-  return { departments, employees, updates };
+  const todos = [
+    {
+      todoId: 'TODO-DEMO-001',
+      createdDate: today,
+      employeeId: 'EMP-002',
+      employeeName: 'Arun Prakash',
+      department: 'Project',
+      taskTitle: 'Confirm 1250A ACB delivery schedule with vendor',
+      priority: 'High',
+      dueDate: today,
+      status: 'In Progress',
+      notes: 'Required for Chennai Metro LT Panel BOQ.',
+    },
+    {
+      todoId: 'TODO-DEMO-002',
+      createdDate: today,
+      employeeId: 'EMP-003',
+      employeeName: 'Karthik S',
+      department: 'Design',
+      taskTitle: 'Prepare wiring schematic for MCC Feeder 4',
+      priority: 'Medium',
+      dueDate: today,
+      status: 'Pending',
+      notes: 'Check terminal block numbering.',
+    },
+  ];
+
+  return { departments, employees, updates, todos };
 }
 
 function loadDb() {
@@ -167,7 +174,7 @@ function saveDb(db) {
 }
 
 export async function demoRequest(action, payload = {}, token = null) {
-  await new Promise((r) => setTimeout(r, 150));
+  await new Promise((r) => setTimeout(r, 120));
   const db = loadDb();
 
   if (action === 'login') {
@@ -178,7 +185,10 @@ export async function demoRequest(action, payload = {}, token = null) {
       throw new Error('Invalid username or password.');
     }
     if (emp.status !== 'Active') {
-      throw new Error('Account is inactive.');
+      throw new Error('Account is inactive. Please contact the Administrator.');
+    }
+    if (emp.role !== 'Admin' && emp.role !== 'Employee') {
+      throw new Error('Unauthorized role.');
     }
     return {
       success: true,
@@ -203,20 +213,18 @@ export async function demoRequest(action, payload = {}, token = null) {
     err.code = 'UNAUTHORIZED';
     throw err;
   }
+  const isAdmin = currentUser.role === 'Admin';
 
   switch (action) {
     case 'getDepartments': {
-      let depts = db.departments;
-      if (currentUser.role === 'Department Head' || currentUser.role === 'Employee') {
-        depts = depts.filter((d) => d.departmentName === currentUser.department);
-      }
+      const depts = isAdmin
+        ? db.departments
+        : db.departments.filter((d) => d.departmentName === currentUser.department);
       return { success: true, departments: depts };
     }
 
     case 'addDepartment': {
-      if (currentUser.role !== 'Admin' && currentUser.role !== 'MD') {
-        throw new Error('Forbidden: Only Admin or MD can add departments.');
-      }
+      if (!isAdmin) throw new Error('Forbidden: Only Admin can add departments.');
       const name = String(payload.departmentName || '').trim();
       if (!name) throw new Error('Department Name is required.');
       if (db.departments.some((d) => d.departmentName.toLowerCase() === name.toLowerCase())) {
@@ -234,9 +242,7 @@ export async function demoRequest(action, payload = {}, token = null) {
     }
 
     case 'updateDepartment': {
-      if (currentUser.role !== 'Admin' && currentUser.role !== 'MD') {
-        throw new Error('Forbidden: Only Admin or MD can update departments.');
-      }
+      if (!isAdmin) throw new Error('Forbidden: Only Admin can update departments.');
       const idx = db.departments.findIndex((d) => d.departmentId === payload.departmentId);
       if (idx === -1) throw new Error('Department not found.');
       const target = db.departments[idx];
@@ -262,15 +268,16 @@ export async function demoRequest(action, payload = {}, token = null) {
         db.updates.forEach((u) => {
           if (u.department === oldName) u.department = newName;
         });
+        (db.todos || []).forEach((t) => {
+          if (t.department === oldName) t.department = newName;
+        });
       }
       saveDb(db);
       return { success: true, department: db.departments[idx] };
     }
 
     case 'deleteDepartment': {
-      if (currentUser.role !== 'Admin' && currentUser.role !== 'MD') {
-        throw new Error('Forbidden: Only Admin or MD can delete departments.');
-      }
+      if (!isAdmin) throw new Error('Forbidden: Only Admin can delete departments.');
       const idx = db.departments.findIndex((d) => d.departmentId === payload.departmentId);
       if (idx === -1) throw new Error('Department not found.');
       const deptName = db.departments[idx].departmentName;
@@ -285,10 +292,8 @@ export async function demoRequest(action, payload = {}, token = null) {
 
     case 'getEmployees': {
       let list = db.employees.map(({ password: _p, ...rest }) => rest);
-      if (currentUser.role === 'Employee') {
+      if (!isAdmin) {
         list = list.filter((e) => e.employeeId === currentUser.employeeId);
-      } else if (currentUser.role === 'Department Head') {
-        list = list.filter((e) => e.department === currentUser.department);
       } else if (payload.department && payload.department !== 'All') {
         list = list.filter((e) => e.department === payload.department);
       }
@@ -296,11 +301,12 @@ export async function demoRequest(action, payload = {}, token = null) {
     }
 
     case 'addEmployee': {
-      if (currentUser.role !== 'Admin') throw new Error('Forbidden: Only Administrator can add employees.');
+      if (!isAdmin) throw new Error('Forbidden: Only Admin can add employees.');
       const uname = String(payload.username || '').trim().toLowerCase();
       if (db.employees.some((e) => e.username.toLowerCase() === uname)) {
         throw new Error('Username already exists.');
       }
+      const role = payload.role === 'Admin' ? 'Admin' : 'Employee';
       const newEmp = {
         employeeId: `EMP-${String(db.employees.length + 1).padStart(3, '0')}`,
         employeeName: String(payload.employeeName || '').trim(),
@@ -310,7 +316,7 @@ export async function demoRequest(action, payload = {}, token = null) {
         password: String(payload.password || ''),
         reportingManager: String(payload.reportingManager || '').trim(),
         status: 'Active',
-        role: payload.role || 'Employee',
+        role,
       };
       db.employees.push(newEmp);
       saveDb(db);
@@ -319,7 +325,7 @@ export async function demoRequest(action, payload = {}, token = null) {
     }
 
     case 'updateEmployee': {
-      if (currentUser.role !== 'Admin') throw new Error('Forbidden: Only Administrator can update employees.');
+      if (!isAdmin) throw new Error('Forbidden: Only Admin can update employees.');
       const idx = db.employees.findIndex((e) => e.employeeId === payload.employeeId);
       if (idx === -1) throw new Error('Employee not found.');
       const target = db.employees[idx];
@@ -343,7 +349,7 @@ export async function demoRequest(action, payload = {}, token = null) {
         username: newUname,
         reportingManager: payload.reportingManager ?? target.reportingManager,
         status: payload.status ?? target.status,
-        role: payload.role ?? target.role,
+        role: payload.role === 'Admin' ? 'Admin' : 'Employee',
         password: payload.newPassword && payload.newPassword.length >= 6 ? payload.newPassword : target.password,
       };
       saveDb(db);
@@ -351,9 +357,9 @@ export async function demoRequest(action, payload = {}, token = null) {
     }
 
     case 'deleteEmployee': {
-      if (currentUser.role !== 'Admin') throw new Error('Forbidden: Only Administrator can delete employees.');
+      if (!isAdmin) throw new Error('Forbidden: Only Admin can delete employees.');
       if (payload.employeeId === currentUser.employeeId) {
-        throw new Error('You cannot delete your own active Administrator account.');
+        throw new Error('You cannot delete your own active Admin account.');
       }
       const idx = db.employees.findIndex((e) => e.employeeId === payload.employeeId);
       if (idx === -1) throw new Error('Employee not found.');
@@ -363,8 +369,8 @@ export async function demoRequest(action, payload = {}, token = null) {
     }
 
     case 'submitDailyWork': {
-      if (isExecutiveRole(currentUser.role)) {
-        throw new Error('Management and Administrator levels do not need to submit daily work reports.');
+      if (isAdmin) {
+        throw new Error('Admin accounts do not submit employee daily work updates.');
       }
       const now = new Date();
       const sub = {
@@ -390,18 +396,17 @@ export async function demoRequest(action, payload = {}, token = null) {
 
     case 'getDailyUpdates': {
       let list = [...db.updates];
-      if (currentUser.role === 'Employee') {
+      if (!isAdmin) {
         list = list.filter((u) => u.employeeId === currentUser.employeeId);
-      } else if (currentUser.role === 'Department Head') {
-        list = list.filter((u) => u.department === currentUser.department);
+      } else {
+        if (payload.department && payload.department !== 'All') {
+          list = list.filter((u) => u.department === payload.department);
+        }
+        if (payload.employeeId && payload.employeeId !== 'All') {
+          list = list.filter((u) => u.employeeId === payload.employeeId);
+        }
       }
       if (payload.date) list = list.filter((u) => u.submissionDate === payload.date);
-      if (payload.department && payload.department !== 'All' && isExecutiveRole(currentUser.role)) {
-        list = list.filter((u) => u.department === payload.department);
-      }
-      if (payload.employeeId && payload.employeeId !== 'All' && currentUser.role !== 'Employee') {
-        list = list.filter((u) => u.employeeId === payload.employeeId);
-      }
       if (payload.status && payload.status !== 'All') {
         list = list.filter((u) => u.currentStatus === payload.status);
       }
@@ -409,16 +414,11 @@ export async function demoRequest(action, payload = {}, token = null) {
     }
 
     case 'addManagementComment': {
-      if (!isExecutiveRole(currentUser.role) && currentUser.role !== 'Department Head') {
-        throw new Error('Forbidden');
-      }
+      if (!isAdmin) throw new Error('Forbidden: Only Admin can add review comments.');
       const idx = db.updates.findIndex((u) => u.submissionId === payload.submissionId);
       if (idx === -1) throw new Error('Submission not found.');
-      if (currentUser.role === 'Department Head' && db.updates[idx].department !== currentUser.department) {
-        throw new Error('Forbidden: Different department.');
-      }
       const stamp = new Date().toISOString().slice(0, 16).replace('T', ' ');
-      const line = `[${currentUser.role} - ${currentUser.employeeName} (${stamp})]: ${payload.comment}`;
+      const line = `[Admin - ${currentUser.employeeName} (${stamp})]: ${payload.comment}`;
       db.updates[idx].managementComments = db.updates[idx].managementComments
         ? `${db.updates[idx].managementComments}\n${line}`
         : line;
@@ -428,11 +428,9 @@ export async function demoRequest(action, payload = {}, token = null) {
 
     case 'getDashboardSummary': {
       const targetDate = payload.date || new Date().toISOString().slice(0, 10);
-      const activeEmps = db.employees.filter((e) => e.status === 'Active' && !isExemptFromDailyWork(e));
+      const activeEmps = db.employees.filter((e) => e.status === 'Active' && e.role === 'Employee');
       let scopedEmps = activeEmps;
-      if (currentUser.role === 'Department Head') {
-        scopedEmps = activeEmps.filter((e) => e.department === currentUser.department);
-      } else if (currentUser.role === 'Employee') {
+      if (!isAdmin) {
         scopedEmps = activeEmps.filter((e) => e.employeeId === currentUser.employeeId);
       } else if (payload.department && payload.department !== 'All') {
         scopedEmps = activeEmps.filter((e) => e.department === payload.department);
@@ -440,8 +438,7 @@ export async function demoRequest(action, payload = {}, token = null) {
 
       const dateUpdates = db.updates.filter((u) => {
         if (u.submissionDate !== targetDate) return false;
-        if (currentUser.role === 'Department Head') return u.department === currentUser.department;
-        if (currentUser.role === 'Employee') return u.employeeId === currentUser.employeeId;
+        if (!isAdmin) return u.employeeId === currentUser.employeeId;
         if (payload.department && payload.department !== 'All') return u.department === payload.department;
         return true;
       });
@@ -457,10 +454,7 @@ export async function demoRequest(action, payload = {}, token = null) {
         }));
 
       const deptCounts = {};
-      const deptBase = currentUser.role === 'Department Head'
-        ? activeEmps.filter((e) => e.department === currentUser.department)
-        : activeEmps;
-      deptBase.forEach((e) => {
+      activeEmps.forEach((e) => {
         deptCounts[e.department] = (deptCounts[e.department] || 0) + 1;
       });
 
@@ -479,6 +473,74 @@ export async function demoRequest(action, payload = {}, token = null) {
           departmentCounts: deptCounts,
         },
       };
+    }
+
+    case 'getTodos': {
+      let list = [...(db.todos || [])];
+      if (!isAdmin) {
+        list = list.filter((t) => t.employeeId === currentUser.employeeId);
+      } else {
+        if (payload.department && payload.department !== 'All') {
+          list = list.filter((t) => t.department === payload.department);
+        }
+        if (payload.employeeId && payload.employeeId !== 'All') {
+          list = list.filter((t) => t.employeeId === payload.employeeId);
+        }
+      }
+      if (payload.status && payload.status !== 'All') {
+        list = list.filter((t) => t.status === payload.status);
+      }
+      return { success: true, todos: list };
+    }
+
+    case 'addTodo': {
+      const todo = {
+        todoId: `TODO-${Date.now().toString().slice(-6)}`,
+        createdDate: new Date().toISOString().slice(0, 10),
+        employeeId: currentUser.employeeId,
+        employeeName: currentUser.employeeName,
+        department: currentUser.department,
+        taskTitle: String(payload.taskTitle || '').trim(),
+        priority: payload.priority || 'Medium',
+        dueDate: payload.dueDate || '',
+        status: payload.status || 'Pending',
+        notes: String(payload.notes || '').trim(),
+      };
+      db.todos = db.todos || [];
+      db.todos.unshift(todo);
+      saveDb(db);
+      return { success: true, todo };
+    }
+
+    case 'updateTodo': {
+      db.todos = db.todos || [];
+      const idx = db.todos.findIndex((t) => t.todoId === payload.todoId);
+      if (idx === -1) throw new Error('To-Do item not found.');
+      if (!isAdmin && db.todos[idx].employeeId !== currentUser.employeeId) {
+        throw new Error('Forbidden');
+      }
+      db.todos[idx] = {
+        ...db.todos[idx],
+        taskTitle: payload.taskTitle ?? db.todos[idx].taskTitle,
+        priority: payload.priority ?? db.todos[idx].priority,
+        dueDate: payload.dueDate ?? db.todos[idx].dueDate,
+        status: payload.status ?? db.todos[idx].status,
+        notes: payload.notes ?? db.todos[idx].notes,
+      };
+      saveDb(db);
+      return { success: true };
+    }
+
+    case 'deleteTodo': {
+      db.todos = db.todos || [];
+      const idx = db.todos.findIndex((t) => t.todoId === payload.todoId);
+      if (idx === -1) throw new Error('To-Do item not found.');
+      if (!isAdmin && db.todos[idx].employeeId !== currentUser.employeeId) {
+        throw new Error('Forbidden');
+      }
+      db.todos.splice(idx, 1);
+      saveDb(db);
+      return { success: true };
     }
 
     default:

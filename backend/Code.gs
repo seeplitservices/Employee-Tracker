@@ -1,8 +1,9 @@
 /**
- * Saravanan Electricals & Engineering Pvt. Ltd.
+ * Saravanan Electricals & Engineering Pvt. Ltd. (SEEPL)
  * Employee Daily Work Tracking Application - Google Apps Script Backend
  *
- * Database: Google Sheets (4 tabs: Employees, Departments, Daily_Updates, Users)
+ * Database: Google Sheets (5 tabs: Employees, Departments, Daily_Updates, Users, ToDo_List)
+ * Roles: Admin, Employee (Only two login types)
  * Communication: JSON over HTTP (doGet / doPost with text/plain CORS-safe payload)
  */
 
@@ -12,7 +13,8 @@ const SHEETS = {
   EMPLOYEES: 'Employees',
   DEPARTMENTS: 'Departments',
   DAILY_UPDATES: 'Daily_Updates',
-  USERS: 'Users'
+  USERS: 'Users',
+  TODO_LIST: 'ToDo_List'
 };
 
 const HEADERS = {
@@ -56,6 +58,18 @@ const HEADERS = {
     'Department',
     'Employee ID',
     'Account Status'
+  ],
+  ToDo_List: [
+    'Todo ID',
+    'Created Date',
+    'Employee ID',
+    'Employee Name',
+    'Department',
+    'Task Title',
+    'Priority',
+    'Due Date',
+    'Status',
+    'Notes'
   ]
 };
 
@@ -72,24 +86,18 @@ const DEFAULT_DEPARTMENTS = [
 ];
 
 const VALID_STATUSES = ['Completed', 'In Progress', 'Pending'];
-const EXECUTIVE_ROLES = ['MD', 'JMD', 'PD', 'Plant Director', 'Management', 'Admin'];
-const VALID_ROLES = ['Employee', 'Department Head', 'PD', 'Plant Director', 'JMD', 'MD', 'Management', 'Admin'];
+const VALID_ROLES = ['Admin', 'Employee'];
+const OBSOLETE_DIRECTOR_ROLES = [
+  'MD',
+  'JMD',
+  'PD',
+  'Plant Director',
+  'Business Development Director',
+  'Management'
+];
 
-function isExecutiveRole_(role) {
-  return EXECUTIVE_ROLES.indexOf(role) !== -1;
-}
-
-function isExemptFromDailyWork_(role, designation) {
-  if (isExecutiveRole_(role)) return true;
-  const desig = String(designation || '').trim().toLowerCase();
-  return (
-    desig === 'managing director' ||
-    desig === 'joint managing director' ||
-    desig === 'plant director' ||
-    desig === 'project director' ||
-    desig === 'management' ||
-    desig === 'administrator'
-  );
+function isAdmin_(user) {
+  return user && user['Role'] === 'Admin';
 }
 
 /**
@@ -102,7 +110,7 @@ function doGet(e) {
     if (action === 'health') {
       return jsonResponse_({
         success: true,
-        message: 'Saravanan Electricals & Engineering Work Tracker API is running.',
+        message: 'SEEPL Daily Work Tracker API is running (Admin & Employee roles).',
         timestamp: Utilities.formatDate(new Date(), TIMEZONE, "yyyy-MM-dd'T'HH:mm:ssXXX")
       });
     }
@@ -114,7 +122,6 @@ function doGet(e) {
 
 /**
  * HTTP POST handler - main API router
- * Accepts Content-Type: text/plain;charset=utf-8 (avoids CORS preflight) or application/json
  */
 function doPost(e) {
   try {
@@ -136,21 +143,22 @@ function doPost(e) {
       return jsonResponse_({ success: false, error: 'Missing action parameter.' });
     }
 
-    // Public endpoints
     if (action === 'login') {
       return jsonResponse_(handleLogin_(body));
     }
 
-    // Protected endpoints require valid bearer/session token
     const session = verifyToken_(body.token);
     if (!session) {
       return jsonResponse_({ success: false, error: 'Unauthorized: Invalid or expired session.', code: 'UNAUTHORIZED' });
     }
 
-    // Verify user is still active in Users sheet
     const activeUser = findUserById_(session.userId);
     if (!activeUser || activeUser['Account Status'] !== 'Active') {
       return jsonResponse_({ success: false, error: 'Account is inactive or not found.', code: 'UNAUTHORIZED' });
+    }
+
+    if (VALID_ROLES.indexOf(activeUser['Role']) === -1) {
+      return jsonResponse_({ success: false, error: 'Unauthorized role. Only Admin and Employee accounts are permitted.', code: 'UNAUTHORIZED' });
     }
 
     switch (action) {
@@ -193,6 +201,18 @@ function doPost(e) {
       case 'getDashboardSummary':
         return jsonResponse_(handleGetDashboardSummary_(activeUser, body));
 
+      case 'getTodos':
+        return jsonResponse_(handleGetTodos_(activeUser, body));
+
+      case 'addTodo':
+        return jsonResponse_(handleAddTodo_(activeUser, body));
+
+      case 'updateTodo':
+        return jsonResponse_(handleUpdateTodo_(activeUser, body));
+
+      case 'deleteTodo':
+        return jsonResponse_(handleDeleteTodo_(activeUser, body));
+
       default:
         return jsonResponse_({ success: false, error: 'Unknown action: ' + action });
     }
@@ -202,15 +222,15 @@ function doPost(e) {
 }
 
 /**
- * Manual setup function - can also be run directly from the Apps Script Editor
+ * Manual setup & migration function - can be run directly from the Apps Script Editor
  */
 function setupDatabase() {
   ensureDatabaseInitialized_();
-  Logger.log('Database initialized successfully.');
+  Logger.log('Database initialized and migrated successfully.');
 }
 
 /* ==========================================================================
- * DATABASE INITIALIZATION
+ * DATABASE INITIALIZATION & ROLE MIGRATION
  * ========================================================================== */
 
 function getSpreadsheet_() {
@@ -258,7 +278,7 @@ function ensureDatabaseInitialized_() {
     deptSheet.getRange(2, 1, deptRows.length, HEADERS.Departments.length).setValues(deptRows);
   }
 
-  // Seed starter users & employees if Users sheet is empty
+  // Seed starter Admin and Employee accounts if Users sheet is empty
   const usersSheet = ss.getSheetByName(SHEETS.USERS);
   const empSheet = ss.getSheetByName(SHEETS.EMPLOYEES);
   if (usersSheet.getLastRow() <= 1) {
@@ -272,51 +292,18 @@ function ensureDatabaseInitialized_() {
         username: 'admin',
         password: 'Admin@123',
         role: 'Admin',
-        manager: 'MD'
+        manager: '-'
       },
       {
         userId: 'USR-002',
         empId: 'EMP-002',
-        name: 'Saravanan (Managing Director)',
-        dept: 'Project',
-        designation: 'Managing Director',
-        username: 'md',
-        password: 'Md@12345',
-        role: 'MD',
-        manager: '-'
-      },
-      {
-        userId: 'USR-003',
-        empId: 'EMP-003',
-        name: 'Project Director',
-        dept: 'Project',
-        designation: 'Project Director',
-        username: 'pd',
-        password: 'Pd@12345',
-        role: 'PD',
-        manager: 'MD'
-      },
-      {
-        userId: 'USR-004',
-        empId: 'EMP-004',
-        name: 'Ramesh Kumar',
-        dept: 'Project',
-        designation: 'Project Head',
-        username: 'project.head',
-        password: 'Head@123',
-        role: 'Department Head',
-        manager: 'PD'
-      },
-      {
-        userId: 'USR-005',
-        empId: 'EMP-005',
         name: 'Arun Prakash',
         dept: 'Project',
         designation: 'Project Engineer',
         username: 'emp.project1',
         password: 'Emp@1234',
         role: 'Employee',
-        manager: 'Ramesh Kumar'
+        manager: 'Admin'
       }
     ];
 
@@ -348,14 +335,40 @@ function ensureDatabaseInitialized_() {
       });
       empSheet.getRange(2, 1, empRows.length, HEADERS.Employees.length).setValues(empRows);
     }
+  } else {
+    migrateObsoleteRoles_(ss);
+  }
+}
 
-    // Set Ramesh Kumar as Department Head for Project
-    const deptData = getSheetObjects_(SHEETS.DEPARTMENTS);
-    for (var i = 0; i < deptData.length; i++) {
-      if (deptData[i]['Department Name'] === 'Project' && !deptData[i]['Department Head']) {
-        deptSheet.getRange(deptData[i]._row, 3).setValue('Ramesh Kumar');
-        break;
-      }
+/**
+ * Remove obsolete MD / PD / Business Development Director role records from Users
+ * and convert Department Head roles to Employee, while preserving Daily_Updates history.
+ */
+function migrateObsoleteRoles_(ss) {
+  const usersSheet = ss.getSheetByName(SHEETS.USERS);
+  const empSheet = ss.getSheetByName(SHEETS.EMPLOYEES);
+  const users = getSheetObjects_(SHEETS.USERS);
+  const removedEmpIds = {};
+
+  // Iterate bottom-up when deleting rows
+  for (var i = users.length - 1; i >= 0; i--) {
+    var u = users[i];
+    var role = String(u['Role'] || '').trim();
+    if (OBSOLETE_DIRECTOR_ROLES.indexOf(role) !== -1) {
+      removedEmpIds[u['Employee ID']] = true;
+      usersSheet.deleteRow(u._row);
+    } else if (role === 'Department Head') {
+      usersSheet.getRange(u._row, 4).setValue('Employee');
+    }
+  }
+
+  // Remove only dummy starter MD/PD employee records if their user role was removed
+  const employees = getSheetObjects_(SHEETS.EMPLOYEES);
+  for (var j = employees.length - 1; j >= 0; j--) {
+    var e = employees[j];
+    var uname = String(e['Username'] || '').trim().toLowerCase();
+    if (removedEmpIds[e['Employee ID']] && (uname === 'md' || uname === 'pd')) {
+      empSheet.deleteRow(e._row);
     }
   }
 }
@@ -425,6 +438,10 @@ function handleLogin_(body) {
     return { success: false, error: 'Invalid username or password.' };
   }
 
+  if (VALID_ROLES.indexOf(user['Role']) === -1) {
+    return { success: false, error: 'This account role is no longer active. Contact Administrator.' };
+  }
+
   if (user['Account Status'] !== 'Active') {
     return { success: false, error: 'Your account is inactive. Please contact the Administrator.' };
   }
@@ -441,7 +458,7 @@ function handleLogin_(body) {
     role: user['Role'],
     department: user['Department'],
     employeeId: user['Employee ID'],
-    exp: Date.now() + 12 * 60 * 60 * 1000 // 12 hours
+    exp: Date.now() + 12 * 60 * 60 * 1000
   };
 
   const token = signToken_(payload);
@@ -493,7 +510,7 @@ function handleGetDepartments_(user) {
     };
   });
 
-  if (user['Role'] === 'Department Head' || user['Role'] === 'Employee') {
+  if (!isAdmin_(user)) {
     return {
       success: true,
       departments: depts.filter(function (d) {
@@ -506,8 +523,8 @@ function handleGetDepartments_(user) {
 }
 
 function handleAddDepartment_(user, body) {
-  if (user['Role'] !== 'Admin' && user['Role'] !== 'MD') {
-    return { success: false, error: 'Forbidden: Only Admin or MD can add departments.' };
+  if (!isAdmin_(user)) {
+    return { success: false, error: 'Forbidden: Only Admin can add departments.' };
   }
 
   const name = String(body.departmentName || '').trim();
@@ -542,8 +559,8 @@ function handleAddDepartment_(user, body) {
 }
 
 function handleUpdateDepartment_(user, body) {
-  if (user['Role'] !== 'Admin' && user['Role'] !== 'MD') {
-    return { success: false, error: 'Forbidden: Only Admin or MD can update departments.' };
+  if (!isAdmin_(user)) {
+    return { success: false, error: 'Forbidden: Only Admin can update departments.' };
   }
 
   const departmentId = String(body.departmentId || '').trim();
@@ -582,7 +599,6 @@ function handleUpdateDepartment_(user, body) {
   deptSheet.getRange(target._row, 3).setValue(newHead);
   deptSheet.getRange(target._row, 4).setValue(newStatus);
 
-  // Cascade rename across Employees, Users, and Daily_Updates if name changed
   if (newName !== oldName) {
     const empSheet = ss.getSheetByName(SHEETS.EMPLOYEES);
     getSheetObjects_(SHEETS.EMPLOYEES).forEach(function (e) {
@@ -604,6 +620,13 @@ function handleUpdateDepartment_(user, body) {
         updatesSheet.getRange(r._row, 6).setValue(newName);
       }
     });
+
+    const todoSheet = ss.getSheetByName(SHEETS.TODO_LIST);
+    getSheetObjects_(SHEETS.TODO_LIST).forEach(function (t) {
+      if (String(t['Department']).trim() === oldName) {
+        todoSheet.getRange(t._row, 5).setValue(newName);
+      }
+    });
   }
 
   return {
@@ -618,8 +641,8 @@ function handleUpdateDepartment_(user, body) {
 }
 
 function handleDeleteDepartment_(user, body) {
-  if (user['Role'] !== 'Admin' && user['Role'] !== 'MD') {
-    return { success: false, error: 'Forbidden: Only Admin or MD can delete departments.' };
+  if (!isAdmin_(user)) {
+    return { success: false, error: 'Forbidden: Only Admin can delete departments.' };
   }
 
   const departmentId = String(body.departmentId || '').trim();
@@ -655,7 +678,6 @@ function handleDeleteDepartment_(user, body) {
  * ========================================================================== */
 
 function handleGetEmployees_(user, body) {
-  const role = user['Role'];
   const filterDept = String((body && body.department) || '').trim();
 
   const employees = getSheetObjects_(SHEETS.EMPLOYEES);
@@ -678,13 +700,9 @@ function handleGetEmployees_(user, body) {
     };
   });
 
-  if (role === 'Employee') {
+  if (!isAdmin_(user)) {
     filtered = filtered.filter(function (e) {
       return e.employeeId === user['Employee ID'];
-    });
-  } else if (role === 'Department Head') {
-    filtered = filtered.filter(function (e) {
-      return e.department === user['Department'];
     });
   } else if (filterDept && filterDept !== 'All') {
     filtered = filtered.filter(function (e) {
@@ -696,8 +714,8 @@ function handleGetEmployees_(user, body) {
 }
 
 function handleAddEmployee_(user, body) {
-  if (user['Role'] !== 'Admin') {
-    return { success: false, error: 'Forbidden: Only Administrator can add employees.' };
+  if (!isAdmin_(user)) {
+    return { success: false, error: 'Forbidden: Only Admin can add employees.' };
   }
 
   const employeeName = String(body.employeeName || '').trim();
@@ -715,7 +733,7 @@ function handleAddEmployee_(user, body) {
     return { success: false, error: 'Password must be at least 6 characters.' };
   }
   if (VALID_ROLES.indexOf(role) === -1) {
-    return { success: false, error: 'Invalid role.' };
+    return { success: false, error: 'Invalid role. Only Admin and Employee are allowed.' };
   }
 
   const users = getSheetObjects_(SHEETS.USERS);
@@ -754,18 +772,6 @@ function handleAddEmployee_(user, body) {
     'Active'
   ]);
 
-  // If role is Department Head, also update Department Head in Departments sheet if empty
-  if (role === 'Department Head') {
-    const deptSheet = ss.getSheetByName(SHEETS.DEPARTMENTS);
-    const depts = getSheetObjects_(SHEETS.DEPARTMENTS);
-    for (var i = 0; i < depts.length; i++) {
-      if (depts[i]['Department Name'] === department) {
-        deptSheet.getRange(depts[i]._row, 3).setValue(employeeName);
-        break;
-      }
-    }
-  }
-
   return {
     success: true,
     employee: {
@@ -782,8 +788,8 @@ function handleAddEmployee_(user, body) {
 }
 
 function handleUpdateEmployee_(user, body) {
-  if (user['Role'] !== 'Admin') {
-    return { success: false, error: 'Forbidden: Only Administrator can update employees.' };
+  if (!isAdmin_(user)) {
+    return { success: false, error: 'Forbidden: Only Admin can update employees.' };
   }
 
   const employeeId = String(body.employeeId || '').trim();
@@ -827,6 +833,10 @@ function handleUpdateEmployee_(user, body) {
     return { success: false, error: 'New password must be at least 6 characters.' };
   }
 
+  if (body.role && VALID_ROLES.indexOf(body.role) === -1) {
+    return { success: false, error: 'Invalid role. Only Admin and Employee are allowed.' };
+  }
+
   const newName = body.employeeName !== undefined ? String(body.employeeName).trim() : emp['Employee Name'];
   const newDept = body.department !== undefined ? String(body.department).trim() : emp['Department'];
   const newDesig = body.designation !== undefined ? String(body.designation).trim() : emp['Designation'];
@@ -859,8 +869,8 @@ function handleUpdateEmployee_(user, body) {
 }
 
 function handleDeleteEmployee_(user, body) {
-  if (user['Role'] !== 'Admin') {
-    return { success: false, error: 'Forbidden: Only Administrator can delete employees.' };
+  if (!isAdmin_(user)) {
+    return { success: false, error: 'Forbidden: Only Admin can delete employees.' };
   }
 
   const employeeId = String(body.employeeId || '').trim();
@@ -868,7 +878,7 @@ function handleDeleteEmployee_(user, body) {
     return { success: false, error: 'Employee ID is required.' };
   }
   if (employeeId === user['Employee ID']) {
-    return { success: false, error: 'You cannot delete your own active Administrator account.' };
+    return { success: false, error: 'You cannot delete your own active Admin account.' };
   }
 
   const ss = getSpreadsheet_();
@@ -897,10 +907,10 @@ function handleDeleteEmployee_(user, body) {
  * ========================================================================== */
 
 function handleSubmitDailyWork_(user, body) {
-  if (isExecutiveRole_(user['Role'])) {
+  if (isAdmin_(user)) {
     return {
       success: false,
-      error: 'Management and Administrator levels do not need to submit daily work reports.'
+      error: 'Admin accounts do not submit employee daily work updates.'
     };
   }
   const emp = findEmployeeById_(user['Employee ID']);
@@ -971,7 +981,6 @@ function handleSubmitDailyWork_(user, body) {
 }
 
 function handleGetDailyUpdates_(user, body) {
-  const role = user['Role'];
   const filterDate = String((body && body.date) || '').trim();
   const filterDept = String((body && body.department) || '').trim();
   const filterEmpId = String((body && body.employeeId) || '').trim();
@@ -998,31 +1007,26 @@ function handleGetDailyUpdates_(user, body) {
     };
   });
 
-  // Enforce RBAC
-  if (role === 'Employee') {
+  if (!isAdmin_(user)) {
     mapped = mapped.filter(function (r) {
       return r.employeeId === user['Employee ID'];
     });
-  } else if (role === 'Department Head') {
-    mapped = mapped.filter(function (r) {
-      return r.department === user['Department'];
-    });
+  } else {
+    if (filterDept && filterDept !== 'All') {
+      mapped = mapped.filter(function (r) {
+        return r.department === filterDept;
+      });
+    }
+    if (filterEmpId && filterEmpId !== 'All') {
+      mapped = mapped.filter(function (r) {
+        return r.employeeId === filterEmpId;
+      });
+    }
   }
 
-  // Optional filters
   if (filterDate) {
     mapped = mapped.filter(function (r) {
       return r.submissionDate === filterDate;
-    });
-  }
-  if (filterDept && filterDept !== 'All' && isExecutiveRole_(role)) {
-    mapped = mapped.filter(function (r) {
-      return r.department === filterDept;
-    });
-  }
-  if (filterEmpId && filterEmpId !== 'All' && role !== 'Employee') {
-    mapped = mapped.filter(function (r) {
-      return r.employeeId === filterEmpId;
     });
   }
   if (filterStatus && filterStatus !== 'All') {
@@ -1031,7 +1035,6 @@ function handleGetDailyUpdates_(user, body) {
     });
   }
 
-  // Sort newest first
   mapped.sort(function (a, b) {
     const keyA = a.submissionDate + ' ' + a.submissionTime;
     const keyB = b.submissionDate + ' ' + b.submissionTime;
@@ -1042,9 +1045,8 @@ function handleGetDailyUpdates_(user, body) {
 }
 
 function handleAddManagementComment_(user, body) {
-  const role = user['Role'];
-  if (!isExecutiveRole_(role) && role !== 'Department Head') {
-    return { success: false, error: 'Forbidden: Only Management or Department Heads can add comments.' };
+  if (!isAdmin_(user)) {
+    return { success: false, error: 'Forbidden: Only Admin can add review comments.' };
   }
 
   const submissionId = String(body.submissionId || '').trim();
@@ -1063,14 +1065,10 @@ function handleAddManagementComment_(user, body) {
     return { success: false, error: 'Submission not found.' };
   }
 
-  if (role === 'Department Head' && target['Department'] !== user['Department']) {
-    return { success: false, error: 'Forbidden: You can only comment on reports in your own department.' };
-  }
-
   const emp = findEmployeeById_(user['Employee ID']);
   const authorName = emp ? emp['Employee Name'] : user['Username'];
   const stamp = Utilities.formatDate(new Date(), TIMEZONE, 'yyyy-MM-dd HH:mm');
-  const formattedComment = '[' + role + ' - ' + authorName + ' (' + stamp + ')]: ' + comment;
+  const formattedComment = '[Admin - ' + authorName + ' (' + stamp + ')]: ' + comment;
 
   const existing = String(target['Management Comments'] || '').trim();
   const combined = existing ? existing + '\n' + formattedComment : formattedComment;
@@ -1085,7 +1083,6 @@ function handleAddManagementComment_(user, body) {
 }
 
 function handleGetDashboardSummary_(user, body) {
-  const role = user['Role'];
   const targetDate = String((body && body.date) || '').trim() ||
     Utilities.formatDate(new Date(), TIMEZONE, 'yyyy-MM-dd');
   const filterDept = String((body && body.department) || '').trim();
@@ -1096,25 +1093,20 @@ function handleGetDashboardSummary_(user, body) {
     userRoleMap[u['Employee ID']] = u['Role'];
   });
 
-  // Exclude MD, Joint Managing Director, Plant Director, PD, Management, and Admin from daily work reporting
-  const allEmployees = getSheetObjects_(SHEETS.EMPLOYEES).filter(function (e) {
+  const activeReportingEmployees = getSheetObjects_(SHEETS.EMPLOYEES).filter(function (e) {
     if (e['Status'] !== 'Active') return false;
-    const empRole = userRoleMap[e['Employee ID']] || 'Employee';
-    return !isExemptFromDailyWork_(empRole, e['Designation']);
+    return (userRoleMap[e['Employee ID']] || 'Employee') === 'Employee';
   });
+
   const allUpdates = getSheetObjects_(SHEETS.DAILY_UPDATES);
 
-  let scopedEmployees = allEmployees;
-  if (role === 'Department Head') {
-    scopedEmployees = allEmployees.filter(function (e) {
-      return e['Department'] === user['Department'];
-    });
-  } else if (role === 'Employee') {
-    scopedEmployees = allEmployees.filter(function (e) {
+  let scopedEmployees = activeReportingEmployees;
+  if (!isAdmin_(user)) {
+    scopedEmployees = activeReportingEmployees.filter(function (e) {
       return e['Employee ID'] === user['Employee ID'];
     });
   } else if (filterDept && filterDept !== 'All') {
-    scopedEmployees = allEmployees.filter(function (e) {
+    scopedEmployees = activeReportingEmployees.filter(function (e) {
       return e['Department'] === filterDept;
     });
   }
@@ -1122,21 +1114,20 @@ function handleGetDashboardSummary_(user, body) {
   const dateUpdates = allUpdates.filter(function (u) {
     const d = formatDateCell_(u['Submission Date']);
     if (d !== targetDate) return false;
-    if (role === 'Department Head') return u['Department'] === user['Department'];
-    if (role === 'Employee') return u['Employee ID'] === user['Employee ID'];
+    if (!isAdmin_(user)) return u['Employee ID'] === user['Employee ID'];
     if (filterDept && filterDept !== 'All') return u['Department'] === filterDept;
     return true;
   });
 
   const submittedEmpIds = {};
   let completed = 0;
-  let inProgress = 0;
+  let ongoing = 0;
   let pending = 0;
 
   dateUpdates.forEach(function (u) {
     submittedEmpIds[u['Employee ID']] = true;
     if (u['Current Status'] === 'Completed') completed++;
-    else if (u['Current Status'] === 'In Progress') inProgress++;
+    else if (u['Current Status'] === 'In Progress') ongoing++;
     else if (u['Current Status'] === 'Pending') pending++;
   });
 
@@ -1153,13 +1144,8 @@ function handleGetDashboardSummary_(user, body) {
       };
     });
 
-  // Department-wise employee counts
   const deptCounts = {};
-  const deptBase = (role === 'Department Head')
-    ? allEmployees.filter(function (e) { return e['Department'] === user['Department']; })
-    : allEmployees;
-
-  deptBase.forEach(function (e) {
+  activeReportingEmployees.forEach(function (e) {
     const dept = e['Department'] || 'Unassigned';
     deptCounts[dept] = (deptCounts[dept] || 0) + 1;
   });
@@ -1174,11 +1160,145 @@ function handleGetDashboardSummary_(user, body) {
       notSubmittedCount: notSubmittedEmployees.length,
       notSubmittedEmployees: notSubmittedEmployees,
       completedTasks: completed,
-      inProgressTasks: inProgress,
+      inProgressTasks: ongoing,
       pendingTasks: pending,
       departmentCounts: deptCounts
     }
   };
+}
+
+/* ==========================================================================
+ * TO-DO LIST
+ * ========================================================================== */
+
+function handleGetTodos_(user, body) {
+  const filterDept = String((body && body.department) || '').trim();
+  const filterEmpId = String((body && body.employeeId) || '').trim();
+  const filterStatus = String((body && body.status) || '').trim();
+
+  const rows = getSheetObjects_(SHEETS.TODO_LIST);
+  let mapped = rows.map(function (r) {
+    return {
+      todoId: r['Todo ID'],
+      createdDate: formatDateCell_(r['Created Date']),
+      employeeId: r['Employee ID'],
+      employeeName: r['Employee Name'],
+      department: r['Department'],
+      taskTitle: r['Task Title'],
+      priority: r['Priority'] || 'Medium',
+      dueDate: formatDateCell_(r['Due Date']),
+      status: r['Status'] || 'Pending',
+      notes: r['Notes'] || ''
+    };
+  });
+
+  if (!isAdmin_(user)) {
+    mapped = mapped.filter(function (t) {
+      return t.employeeId === user['Employee ID'];
+    });
+  } else {
+    if (filterDept && filterDept !== 'All') {
+      mapped = mapped.filter(function (t) { return t.department === filterDept; });
+    }
+    if (filterEmpId && filterEmpId !== 'All') {
+      mapped = mapped.filter(function (t) { return t.employeeId === filterEmpId; });
+    }
+  }
+
+  if (filterStatus && filterStatus !== 'All') {
+    mapped = mapped.filter(function (t) { return t.status === filterStatus; });
+  }
+
+  mapped.reverse();
+  return { success: true, todos: mapped };
+}
+
+function handleAddTodo_(user, body) {
+  const taskTitle = String(body.taskTitle || '').trim();
+  if (!taskTitle) {
+    return { success: false, error: 'Task Title is required.' };
+  }
+
+  const priority = String(body.priority || 'Medium').trim();
+  const dueDate = String(body.dueDate || '').trim();
+  const status = String(body.status || 'Pending').trim();
+  const notes = String(body.notes || '').trim();
+
+  const emp = findEmployeeById_(user['Employee ID']);
+  const empName = emp ? emp['Employee Name'] : user['Username'];
+  const now = new Date();
+  const createdDate = Utilities.formatDate(now, TIMEZONE, 'yyyy-MM-dd');
+  const todoId = 'TODO-' + Utilities.formatDate(now, TIMEZONE, 'yyyyMMdd-HHmmss') + '-' +
+    Math.floor(100 + Math.random() * 900);
+
+  const sheet = getSpreadsheet_().getSheetByName(SHEETS.TODO_LIST);
+  sheet.appendRow([
+    todoId,
+    createdDate,
+    user['Employee ID'],
+    empName,
+    user['Department'],
+    taskTitle,
+    priority,
+    dueDate,
+    status,
+    notes
+  ]);
+
+  return {
+    success: true,
+    todo: {
+      todoId: todoId,
+      createdDate: createdDate,
+      employeeId: user['Employee ID'],
+      employeeName: empName,
+      department: user['Department'],
+      taskTitle: taskTitle,
+      priority: priority,
+      dueDate: dueDate,
+      status: status,
+      notes: notes
+    }
+  };
+}
+
+function handleUpdateTodo_(user, body) {
+  const todoId = String(body.todoId || '').trim();
+  if (!todoId) return { success: false, error: 'Todo ID is required.' };
+
+  const sheet = getSpreadsheet_().getSheetByName(SHEETS.TODO_LIST);
+  const rows = getSheetObjects_(SHEETS.TODO_LIST);
+  const target = rows.find(function (r) { return r['Todo ID'] === todoId; });
+  if (!target) return { success: false, error: 'To-Do item not found.' };
+
+  if (!isAdmin_(user) && target['Employee ID'] !== user['Employee ID']) {
+    return { success: false, error: 'Forbidden: You can only update your own To-Do items.' };
+  }
+
+  if (body.taskTitle !== undefined) sheet.getRange(target._row, 6).setValue(String(body.taskTitle).trim());
+  if (body.priority !== undefined) sheet.getRange(target._row, 7).setValue(String(body.priority).trim());
+  if (body.dueDate !== undefined) sheet.getRange(target._row, 8).setValue(String(body.dueDate).trim());
+  if (body.status !== undefined) sheet.getRange(target._row, 9).setValue(String(body.status).trim());
+  if (body.notes !== undefined) sheet.getRange(target._row, 10).setValue(String(body.notes).trim());
+
+  return { success: true, message: 'To-Do item updated.' };
+}
+
+function handleDeleteTodo_(user, body) {
+  const todoId = String(body.todoId || '').trim();
+  if (!todoId) return { success: false, error: 'Todo ID is required.' };
+
+  const sheet = getSpreadsheet_().getSheetByName(SHEETS.TODO_LIST);
+  const rows = getSheetObjects_(SHEETS.TODO_LIST);
+  const target = rows.find(function (r) { return r['Todo ID'] === todoId; });
+  if (!target) return { success: false, error: 'To-Do item not found.' };
+
+  if (!isAdmin_(user) && target['Employee ID'] !== user['Employee ID']) {
+    return { success: false, error: 'Forbidden: You can only delete your own To-Do items.' };
+  }
+
+  sheet.deleteRow(target._row);
+  return { success: true, message: 'To-Do item deleted.' };
 }
 
 /* ==========================================================================

@@ -5,27 +5,25 @@ import Layout from './components/Layout';
 import EmployeeDashboard from './components/EmployeeDashboard';
 import ManagementDashboard from './components/ManagementDashboard';
 import AdminPanel from './components/AdminPanel';
-import { isExecutiveRole } from './constants/workCategories';
+import { isAdminRole } from './constants/workCategories';
 
 function AppShell() {
   const { isAuthenticated, user, initializing } = useAuth();
-  const [activeTab, setActiveTab] = useState('employee-dashboard');
+  const [activeTab, setActiveTab] = useState('emp-dashboard');
 
   useEffect(() => {
     if (!user) return;
-    if (user.role === 'Employee') {
-      setActiveTab('employee-dashboard');
-    } else if (user.role === 'Admin') {
-      setActiveTab('admin-employees');
-    } else if (user.role === 'Department Head' || isExecutiveRole(user.role)) {
-      setActiveTab('management-dashboard');
+    if (isAdminRole(user.role)) {
+      setActiveTab('admin-dashboard');
+    } else {
+      setActiveTab('emp-dashboard');
     }
   }, [user]);
 
   if (initializing) {
     return (
       <div className="min-h-screen flex items-center justify-center bg-slate-50 text-[#0F294A] font-semibold">
-        Loading Saravanan Work Tracker...
+        Loading SEEPL Daily Work Updates...
       </div>
     );
   }
@@ -34,12 +32,27 @@ function AppShell() {
     return <LoginPage />;
   }
 
+  const isAdmin = isAdminRole(user?.role);
+
   return (
     <Layout activeTab={activeTab} setActiveTab={setActiveTab}>
-      {activeTab === 'employee-dashboard' && <EmployeeDashboard />}
-      {activeTab === 'management-dashboard' && <ManagementDashboard />}
-      {activeTab === 'admin-employees' && <AdminPanel mode="employees" />}
-      {activeTab === 'admin-departments' && <AdminPanel mode="departments" />}
+      {isAdmin ? (
+        <>
+          {(activeTab === 'admin-dashboard' ||
+            activeTab === 'admin-updates' ||
+            activeTab === 'admin-todos' ||
+            activeTab === 'admin-ongoing' ||
+            activeTab === 'admin-completed' ||
+            activeTab === 'admin-pending' ||
+            activeTab === 'admin-reports') && (
+            <ManagementDashboard activeView={activeTab} />
+          )}
+          {activeTab === 'admin-employees' && <AdminPanel mode="employees" />}
+          {activeTab === 'admin-departments' && <AdminPanel mode="departments" />}
+        </>
+      ) : (
+        <EmployeeDashboard activeView={activeTab} />
+      )}
     </Layout>
   );
 }

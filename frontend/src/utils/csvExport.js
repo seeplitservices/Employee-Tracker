@@ -1,7 +1,7 @@
 /**
  * Export daily work updates to an Excel-compatible CSV file (UTF-8 with BOM).
  */
-export function exportUpdatesToCSV(updates, filenamePrefix = 'Saravanan_Daily_Work_Report') {
+export function exportUpdatesToCSV(updates, filenamePrefix = 'SEEPL_Daily_Work_Report') {
   const headers = [
     'Submission ID',
     'Submission Date',
@@ -38,7 +38,7 @@ export function exportUpdatesToCSV(updates, filenamePrefix = 'Saravanan_Daily_Wo
     u.taskDescription,
     u.workCompleted,
     u.workPending,
-    u.currentStatus,
+    u.currentStatus === 'In Progress' ? 'Ongoing (In Progress)' : u.currentStatus,
     u.remarks,
     u.tomorrowsPlannedWork,
     u.managementComments,
@@ -56,4 +56,16 @@ export function exportUpdatesToCSV(updates, filenamePrefix = 'Saravanan_Daily_Wo
   link.click();
   document.body.removeChild(link);
   URL.revokeObjectURL(url);
+}
+
+export function exportWorkByStatus(updates, statusType, scopeLabel = 'Company') {
+  const map = {
+    Completed: { match: 'Completed', prefix: `SEEPL_${scopeLabel}_Completed_Work` },
+    Ongoing: { match: 'In Progress', prefix: `SEEPL_${scopeLabel}_Ongoing_Work` },
+    Pending: { match: 'Pending', prefix: `SEEPL_${scopeLabel}_Pending_Work` },
+  };
+  const cfg = map[statusType];
+  if (!cfg) return;
+  const filtered = updates.filter((u) => u.currentStatus === cfg.match);
+  exportUpdatesToCSV(filtered, cfg.prefix.replace(/\s+/g, '_'));
 }

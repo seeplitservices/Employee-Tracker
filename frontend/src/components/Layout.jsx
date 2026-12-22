@@ -1,9 +1,15 @@
 import React, { useState } from 'react';
 import {
   LayoutDashboard,
-  ClipboardCheck,
   Users,
   Building2,
+  ClipboardList,
+  ListTodo,
+  Clock3,
+  CheckCircle2,
+  AlertTriangle,
+  Download,
+  History,
   LogOut,
   Menu,
   X,
@@ -13,25 +19,35 @@ import {
 import CompanyLogo from './CompanyLogo';
 import { useAuth } from '../context/AuthContext';
 import { isDemoMode } from '../services/api';
-import { getTodayDateISO, isExecutiveRole } from '../constants/workCategories';
+import { getTodayDateISO, isAdminRole } from '../constants/workCategories';
 
 export default function Layout({ activeTab, setActiveTab, children }) {
   const { user, logout } = useAuth();
   const [mobileOpen, setMobileOpen] = useState(false);
 
-  const navItems = [];
-  if (user?.role === 'Employee') {
-    navItems.push({ id: 'employee-dashboard', label: 'My Work Dashboard', icon: LayoutDashboard });
-  } else if (user?.role === 'Department Head') {
-    navItems.push({ id: 'management-dashboard', label: 'Department Dashboard', icon: LayoutDashboard });
-    navItems.push({ id: 'employee-dashboard', label: 'My Daily Work', icon: ClipboardCheck });
-  } else if (user?.role === 'Admin') {
-    navItems.push({ id: 'management-dashboard', label: 'All Reports', icon: LayoutDashboard });
-    navItems.push({ id: 'admin-employees', label: 'Employees & Users', icon: Users });
-    navItems.push({ id: 'admin-departments', label: 'Departments', icon: Building2 });
-  } else if (isExecutiveRole(user?.role)) {
-    navItems.push({ id: 'management-dashboard', label: 'Executive Dashboard', icon: LayoutDashboard });
-  }
+  const adminNav = [
+    { id: 'admin-dashboard', label: 'Dashboard', icon: LayoutDashboard },
+    { id: 'admin-employees', label: 'Employee Management', icon: Users },
+    { id: 'admin-departments', label: 'Department Management', icon: Building2 },
+    { id: 'admin-updates', label: 'All Daily Work Updates', icon: ClipboardList },
+    { id: 'admin-todos', label: 'To-Do List Overview', icon: ListTodo },
+    { id: 'admin-ongoing', label: 'Ongoing Work', icon: Clock3 },
+    { id: 'admin-completed', label: 'Completed Work', icon: CheckCircle2 },
+    { id: 'admin-pending', label: 'Pending Work', icon: AlertTriangle },
+    { id: 'admin-reports', label: 'Download Reports', icon: Download },
+  ];
+
+  const employeeNav = [
+    { id: 'emp-dashboard', label: 'My Dashboard', icon: LayoutDashboard },
+    { id: 'emp-todos', label: 'My To-Do List', icon: ListTodo },
+    { id: 'emp-updates', label: 'Daily Work Updates', icon: ClipboardList },
+    { id: 'emp-ongoing', label: 'Ongoing Work', icon: Clock3 },
+    { id: 'emp-completed', label: 'Completed Work', icon: CheckCircle2 },
+    { id: 'emp-pending', label: 'Pending Work', icon: AlertTriangle },
+    { id: 'emp-history', label: 'My Work History', icon: History },
+  ];
+
+  const navItems = isAdminRole(user?.role) ? adminNav : employeeNav;
 
   const handleSelect = (id) => {
     setActiveTab(id);
@@ -103,12 +119,10 @@ export default function Layout({ activeTab, setActiveTab, children }) {
 
   return (
     <div className="min-h-screen flex bg-slate-50">
-      {/* Desktop Sidebar */}
       <aside className="hidden lg:block w-64 shrink-0 sticky top-0 h-screen">
         <SidebarContent />
       </aside>
 
-      {/* Mobile Drawer */}
       {mobileOpen && (
         <div className="fixed inset-0 z-50 lg:hidden flex">
           <div className="fixed inset-0 bg-slate-900/50" onClick={() => setMobileOpen(false)} />
@@ -125,7 +139,6 @@ export default function Layout({ activeTab, setActiveTab, children }) {
         </div>
       )}
 
-      {/* Main Content */}
       <div className="flex-1 flex flex-col min-w-0">
         <header className="sticky top-0 z-30 bg-white border-b border-slate-200 px-4 sm:px-6 py-3 flex items-center justify-between gap-4">
           <div className="flex items-center gap-3 min-w-0">
@@ -141,7 +154,7 @@ export default function Layout({ activeTab, setActiveTab, children }) {
             </div>
             <div className="hidden lg:block">
               <h1 className="text-base font-bold text-[#0F294A]">
-                Employee Daily Work Tracking Portal
+                SEEPL Daily Work Updates
               </h1>
               <p className="text-xs text-slate-500">
                 Saravanan Electricals &amp; Engineering Pvt. Ltd.
