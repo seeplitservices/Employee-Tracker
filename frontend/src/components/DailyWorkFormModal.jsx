@@ -2,16 +2,15 @@ import React, { useState } from 'react';
 import { X, Send, AlertCircle } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import {
-  getCategoriesForDepartment,
   STATUS_OPTIONS,
   getTodayDateISO,
 } from '../constants/workCategories';
 
 export default function DailyWorkFormModal({ isOpen, onClose, onSubmitted }) {
   const { user, callApi } = useAuth();
-  const categories = getCategoriesForDepartment(user?.department);
 
-  const [workCategory, setWorkCategory] = useState(categories[0]);
+  const [submissionDate, setSubmissionDate] = useState(getTodayDateISO());
+  const [workCategory, setWorkCategory] = useState('');
   const [taskDescription, setTaskDescription] = useState('');
   const [workCompleted, setWorkCompleted] = useState('');
   const [workPending, setWorkPending] = useState('');
@@ -29,6 +28,7 @@ export default function DailyWorkFormModal({ isOpen, onClose, onSubmitted }) {
     setSubmitting(true);
     try {
       await callApi('submitDailyWork', {
+        submissionDate,
         workCategory,
         taskDescription,
         workCompleted,
@@ -37,6 +37,8 @@ export default function DailyWorkFormModal({ isOpen, onClose, onSubmitted }) {
         remarks,
         tomorrowsPlannedWork,
       });
+      setSubmissionDate(getTodayDateISO());
+      setWorkCategory('');
       setTaskDescription('');
       setWorkCompleted('');
       setWorkPending('');
@@ -79,11 +81,17 @@ export default function DailyWorkFormModal({ isOpen, onClose, onSubmitted }) {
             </div>
           )}
 
-          {/* Automatic Employee Metadata */}
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 p-3.5 rounded-xl bg-slate-50 border border-slate-200 text-xs">
+          {/* Employee Metadata & Editable Work Date */}
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 p-3.5 rounded-xl bg-slate-50 border border-slate-200 text-xs items-center">
             <div>
-              <div className="text-slate-500 font-medium">Date</div>
-              <div className="font-semibold text-slate-900 mt-0.5">{getTodayDateISO()}</div>
+              <label className="block text-slate-500 font-medium mb-1">Work Date</label>
+              <input
+                type="date"
+                required
+                value={submissionDate}
+                onChange={(e) => setSubmissionDate(e.target.value)}
+                className="w-full px-2 py-1 rounded-md border border-slate-300 bg-white text-slate-900 font-semibold text-xs focus:outline-none focus:ring-2 focus:ring-[#0F294A]/20 focus:border-[#0F294A]"
+              />
             </div>
             <div>
               <div className="text-slate-500 font-medium">Employee Name</div>
@@ -104,18 +112,14 @@ export default function DailyWorkFormModal({ isOpen, onClose, onSubmitted }) {
               <label className="block text-sm font-semibold text-slate-700 mb-1">
                 Work Category <span className="text-rose-500">*</span>
               </label>
-              <select
+              <input
+                type="text"
+                required
                 value={workCategory}
                 onChange={(e) => setWorkCategory(e.target.value)}
-                required
+                placeholder="e.g. BOQ, Quotation, Material Supply, Panel Testing"
                 className="w-full px-3 py-2 rounded-lg border border-slate-300 text-sm bg-white focus:outline-none focus:ring-2 focus:ring-[#0F294A]/20 focus:border-[#0F294A]"
-              >
-                {categories.map((cat) => (
-                  <option key={cat} value={cat}>
-                    {cat}
-                  </option>
-                ))}
-              </select>
+              />
             </div>
 
             <div>

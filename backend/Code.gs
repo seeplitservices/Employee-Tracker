@@ -1059,7 +1059,10 @@ function handleSubmitDailyWork_(user, body) {
   }
 
   const now = new Date();
-  const subDate = Utilities.formatDate(now, TIMEZONE, 'yyyy-MM-dd');
+  const customDate = String(body.submissionDate || '').trim();
+  const subDate = /^\d{4}-\d{2}-\d{2}$/.test(customDate)
+    ? customDate
+    : Utilities.formatDate(now, TIMEZONE, 'yyyy-MM-dd');
   const subTime = Utilities.formatDate(now, TIMEZONE, 'HH:mm:ss');
   const subId = 'SUB-' + Utilities.formatDate(now, TIMEZONE, 'yyyyMMdd-HHmmss') + '-' +
     Math.floor(100 + Math.random() * 900);

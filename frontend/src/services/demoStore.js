@@ -449,7 +449,7 @@ export async function demoRequest(action, payload = {}, token = null) {
       const now = new Date();
       const sub = {
         submissionId: `SUB-${Date.now().toString().slice(-6)}`,
-        submissionDate: now.toISOString().slice(0, 10),
+        submissionDate: payload.submissionDate || now.toISOString().slice(0, 10),
         submissionTime: now.toTimeString().slice(0, 8),
         employeeId: currentUser.employeeId,
         employeeName: currentUser.employeeName,
