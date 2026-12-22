@@ -579,11 +579,73 @@ export async function demoRequest(action, payload = {}, token = null) {
         dueDate: payload.dueDate || '',
         status: payload.status || 'Pending',
         notes: String(payload.notes || '').trim(),
+        sourceType: 'Manual',
+        sourceMainId: '',
+        sourceFollowUpId: '',
+        sourceTitle: '',
+        category: payload.category || '',
+        reminderDate: payload.reminderDate || '',
       };
       db.todos = db.todos || [];
       db.todos.unshift(todo);
       saveDb(db);
       return { success: true, todo };
+    }
+
+    case 'pushToTodo': {
+      db.todos = db.todos || [];
+      const sourceType = payload.sourceType || 'MainWork';
+      const sourceMainId = String(payload.sourceMainId || '').trim();
+      const sourceFollowUpId = String(payload.sourceFollowUpId || '').trim();
+      const sourceTitle = String(payload.sourceTitle || '').trim();
+      const taskTitle = String(payload.taskTitle || sourceTitle || '').trim();
+      const dueDate = payload.dueDate || new Date().toISOString().slice(0, 10);
+      const notes = String(payload.notes || '').trim();
+      const category = String(payload.category || '').trim();
+      const reminderDate = payload.reminderDate || '';
+
+      const existingIdx = db.todos.findIndex(
+        (t) =>
+          t.employeeId === currentUser.employeeId &&
+          String(t.sourceMainId || '') === sourceMainId &&
+          String(t.sourceFollowUpId || '') === sourceFollowUpId
+      );
+
+      if (existingIdx !== -1) {
+        db.todos[existingIdx] = {
+          ...db.todos[existingIdx],
+          taskTitle,
+          dueDate,
+          notes,
+          sourceTitle,
+          category,
+          reminderDate: reminderDate || db.todos[existingIdx].reminderDate || '',
+        };
+        saveDb(db);
+        return { success: true, updated: true, todo: db.todos[existingIdx] };
+      }
+
+      const todo = {
+        todoId: `TODO-${Date.now().toString().slice(-6)}`,
+        createdDate: new Date().toISOString().slice(0, 10),
+        employeeId: currentUser.employeeId,
+        employeeName: currentUser.employeeName,
+        department: currentUser.department,
+        taskTitle,
+        priority: payload.priority || 'Medium',
+        dueDate,
+        status: payload.status || 'Pending',
+        notes,
+        sourceType,
+        sourceMainId,
+        sourceFollowUpId,
+        sourceTitle,
+        category,
+        reminderDate,
+      };
+      db.todos.unshift(todo);
+      saveDb(db);
+      return { success: true, created: true, todo };
     }
 
     case 'updateTodo': {
@@ -600,7 +662,30 @@ export async function demoRequest(action, payload = {}, token = null) {
         dueDate: payload.dueDate ?? db.todos[idx].dueDate,
         status: payload.status ?? db.todos[idx].status,
         notes: payload.notes ?? db.todos[idx].notes,
+        reminderDate: payload.reminderDate ?? db.todos[idx].reminderDate,
       };
+
+      if (payload.status === 'Completed' && payload.confirmSourceCompletion === true) {
+        const mainId = db.todos[idx].sourceMainId;
+        if (mainId) {
+          const actIdx = (db.activities || []).findIndex((a) => a.activityId === mainId);
+          if (actIdx !== -1 && db.activities[actIdx].workStatus !== 'Completed') {
+            const now = new Date();
+            const dStr = now.toISOString().slice(0, 10);
+            const tStr = now.toTimeString().slice(0, 8);
+            db.activities[actIdx].workStatus = 'Completed';
+            db.activities[actIdx].endDate = dStr;
+            db.activities[actIdx].endTime = tStr;
+            db.activities[actIdx].lastUpdatedDate = dStr;
+            db.activities[actIdx].lastUpdatedTime = tStr;
+            db.activities[actIdx].totalDuration = db.activities[actIdx].totalDuration || 'Completed via To-Do';
+          }
+          const updIdx = (db.updates || []).findIndex((u) => u.submissionId === mainId);
+          if (updIdx !== -1) {
+            db.updates[updIdx].currentStatus = 'Completed';
+          }
+        }
+      }
       saveDb(db);
       return { success: true };
     }
@@ -763,6 +848,11 @@ export async function demoRequest(action, payload = {}, token = null) {
         progressDescription: payload.finalNotes ? `Work Ended: ${payload.finalNotes}` : `Work Ended (${duration})`,
         updateDate: dateStr,
         updateTime: timeStr,
+      });
+      (db.todos || []).forEach((t) => {
+        if (t.sourceMainId === act.activityId && t.status !== 'Completed') {
+          t.status = 'Completed';
+        }
       });
       saveDb(db);
       return { success: true, endDate: dateStr, endTime: timeStr, totalDuration: duration };

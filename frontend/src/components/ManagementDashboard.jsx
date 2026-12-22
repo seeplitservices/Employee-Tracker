@@ -172,6 +172,17 @@ export default function ManagementDashboard({ activeView = 'admin-dashboard' }) 
     };
   }, [employees, rawUpdates, selectedDate, selectedDept]);
 
+  const todoByMainId = useMemo(() => {
+    const map = {};
+    rawTodos.forEach((t) => {
+      if (t.sourceMainId) {
+        if (!map[t.sourceMainId]) map[t.sourceMainId] = [];
+        map[t.sourceMainId].push(t);
+      }
+    });
+    return map;
+  }, [rawTodos]);
+
   const handleCommentAdded = (submissionId, newComments) => {
     setRawUpdates((prev) =>
       prev.map((u) =>
@@ -732,9 +743,9 @@ export default function ManagementDashboard({ activeView = 'admin-dashboard' }) 
                 <tr className="bg-slate-50 border-b border-slate-200 text-xs uppercase tracking-wider text-slate-500">
                   <th className="py-3 px-4 font-semibold">Employee</th>
                   <th className="py-3 px-4 font-semibold">Department</th>
-                  <th className="py-3 px-4 font-semibold">Task Title</th>
+                  <th className="py-3 px-4 font-semibold">Task &amp; Source Work</th>
                   <th className="py-3 px-4 font-semibold">Priority</th>
-                  <th className="py-3 px-4 font-semibold">Due Date</th>
+                  <th className="py-3 px-4 font-semibold">Target / Reminder</th>
                   <th className="py-3 px-4 font-semibold">Status</th>
                   <th className="py-3 px-4 font-semibold text-right">Delete</th>
                 </tr>
@@ -760,12 +771,23 @@ export default function ManagementDashboard({ activeView = 'admin-dashboard' }) 
                         <div className="text-[11px] text-slate-500">{t.employeeId}</div>
                       </td>
                       <td className="py-3 px-4 text-xs text-slate-700">{t.department}</td>
-                      <td className="py-3 px-4">
+                      <td className="py-3 px-4 max-w-xs">
+                        {t.sourceTitle && (
+                          <div className="mb-1 inline-flex items-center gap-1 px-2 py-0.5 rounded bg-indigo-50 text-indigo-800 text-[10px] font-semibold">
+                            {t.sourceType === 'FollowUp' ? 'Follow-up from: ' : 'Main Work: '}
+                            {t.sourceTitle}
+                          </div>
+                        )}
                         <div className="font-medium text-slate-900 text-xs">{t.taskTitle}</div>
                         {t.notes && <div className="text-[11px] text-slate-500 mt-0.5">{t.notes}</div>}
                       </td>
                       <td className="py-3 px-4 text-xs font-semibold text-slate-700">{t.priority}</td>
-                      <td className="py-3 px-4 text-xs text-slate-600">{t.dueDate || '—'}</td>
+                      <td className="py-3 px-4 text-xs text-slate-600 whitespace-nowrap">
+                        <div>Target: {t.dueDate || '—'}</div>
+                        {t.reminderDate && (
+                          <div className="text-[11px] text-amber-700">Remind: {t.reminderDate}</div>
+                        )}
+                      </td>
                       <td className="py-3 px-4">
                         <StatusBadge status={t.status} />
                       </td>
@@ -903,6 +925,13 @@ export default function ManagementDashboard({ activeView = 'admin-dashboard' }) 
                       </td>
                       <td className="py-3.5 px-4 whitespace-nowrap">
                         <StatusBadge status={u.currentStatus} />
+                        {todoByMainId[u.submissionId]?.length > 0 && (
+                          <div className="mt-1">
+                            <span className="px-2 py-0.5 rounded bg-indigo-50 text-indigo-800 border border-indigo-200 text-[10px] font-semibold">
+                              To-Do: {todoByMainId[u.submissionId][0].status}
+                            </span>
+                          </div>
+                        )}
                       </td>
                       <td className="py-3.5 px-4 whitespace-nowrap text-right space-x-1.5">
                         <button
@@ -992,6 +1021,13 @@ export default function ManagementDashboard({ activeView = 'admin-dashboard' }) 
                       </td>
                       <td className="py-3 px-4 whitespace-nowrap">
                         <StatusBadge status={a.workStatus} />
+                        {todoByMainId[a.activityId]?.length > 0 && (
+                          <div className="mt-1">
+                            <span className="px-2 py-0.5 rounded bg-indigo-50 text-indigo-800 border border-indigo-200 text-[10px] font-semibold">
+                              In To-Do ({todoByMainId[a.activityId].length})
+                            </span>
+                          </div>
+                        )}
                       </td>
                       <td className="py-3 px-4 text-right whitespace-nowrap space-x-1.5">
                         <button

@@ -19,6 +19,8 @@ import {
   BellRing,
   X,
   FileText,
+  ArrowRightCircle,
+  ExternalLink,
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import {
@@ -43,6 +45,8 @@ export default function EmployeeDashboard({ activeView = 'emp-dashboard' }) {
   const [momReminders, setMomReminders] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+  const [toast, setToast] = useState('');
+  const [sourceViewer, setSourceViewer] = useState(null);
   const [modalOpen, setModalOpen] = useState(false);
   const [statusFilter, setStatusFilter] = useState('All');
   const [dateFilter, setDateFilter] = useState('');
@@ -206,16 +210,86 @@ export default function EmployeeDashboard({ activeView = 'emp-dashboard' }) {
     }
   };
 
-  const handleTodoStatusChange = async (todo, nextStatus) => {
+  const showToast = (msg) => {
+    setToast(msg);
+    setTimeout(() => setToast(''), 3000);
+  };
+
+  const findLinkedTodo = (mainId, followUpId = '') => {
+    return todos.find(
+      (t) =>
+        String(t.sourceMainId || '') === String(mainId || '') &&
+        String(t.sourceFollowUpId || '') === String(followUpId || '')
+    );
+  };
+
+  const handlePushToTodo = async (payload) => {
     setError('');
     try {
-      await callApi('updateTodo', { todoId: todo.todoId, status: nextStatus });
+      const res = await callApi('pushToTodo', payload);
+      if (res.todo) {
+        setTodos((prev) => {
+          const exists = prev.some((t) => t.todoId === res.todo.todoId);
+          return exists
+            ? prev.map((t) => (t.todoId === res.todo.todoId ? res.todo : t))
+            : [res.todo, ...prev];
+        });
+      }
+      showToast(res.updated ? 'Updated existing To-Do item.' : 'Pushed to My To-Do List.');
+    } catch (err) {
+      setError(err.message || 'Failed to push to To-Do List.');
+    }
+  };
+
+  const handleTodoStatusChange = async (todo, nextStatus) => {
+    setError('');
+    let confirmSourceCompletion = false;
+    if (nextStatus === 'Completed' && todo.sourceMainId) {
+      confirmSourceCompletion = window.confirm(
+        `Mark linked source work "${todo.sourceTitle || todo.taskTitle}" as Completed too?`
+      );
+    }
+    try {
+      await callApi('updateTodo', {
+        todoId: todo.todoId,
+        status: nextStatus,
+        confirmSourceCompletion,
+      });
       setTodos((prev) =>
         prev.map((t) => (t.todoId === todo.todoId ? { ...t, status: nextStatus } : t))
       );
+      if (confirmSourceCompletion) {
+        await fetchAll();
+      }
     } catch (err) {
       setError(err.message || 'Failed to update To-Do status.');
     }
+  };
+
+  const handleTodoFieldChange = async (todoId, field, value) => {
+    setError('');
+    try {
+      await callApi('updateTodo', { todoId, [field]: value });
+      setTodos((prev) =>
+        prev.map((t) => (t.todoId === todoId ? { ...t, [field]: value } : t))
+      );
+    } catch (err) {
+      setError(err.message || 'Failed to update To-Do item.');
+    }
+  };
+
+  const handleOpenSourceWork = (todo) => {
+    const act = activities.find((a) => a.activityId === todo.sourceMainId);
+    if (act) {
+      setSourceViewer({ type: 'activity', item: act, followUpId: todo.sourceFollowUpId });
+      return;
+    }
+    const upd = updates.find((u) => u.submissionId === todo.sourceMainId);
+    if (upd) {
+      setSourceViewer({ type: 'update', item: upd, followUpId: todo.sourceFollowUpId });
+      return;
+    }
+    setError('Original source work record was not found (it may have been deleted).');
   };
 
   const handleDeleteTodo = async (todoId) => {
@@ -324,6 +398,28 @@ export default function EmployeeDashboard({ activeView = 'emp-dashboard' }) {
                   </button>
                 )}
                 <button
+                  onClick={() =>
+                    handlePushToTodo({
+                      sourceType: 'MainWork',
+                      sourceMainId: act.activityId,
+                      sourceFollowUpId: '',
+                      sourceTitle: act.workTitle,
+                      taskTitle: act.workTitle,
+                      category: act.workCategory,
+                      notes: act.workDescription,
+                      dueDate: act.endDate || act.startDate || today,
+                    })
+                  }
+                  className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border text-xs font-semibold ${
+                    findLinkedTodo(act.activityId)
+                      ? 'border-emerald-200 bg-emerald-50 text-emerald-800 hover:bg-emerald-100'
+                      : 'border-indigo-200 bg-indigo-50 text-indigo-800 hover:bg-indigo-100'
+                  }`}
+                >
+                  <ArrowRightCircle className="w-3.5 h-3.5" />
+                  {findLinkedTodo(act.activityId) ? 'Update To-Do' : 'Push to To-Do'}
+                </button>
+                <button
                   onClick={() => handleDeleteActivity(act.activityId)}
                   className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-rose-200 bg-white text-rose-700 hover:bg-rose-50 text-xs font-semibold"
                   title="Delete Activity"
@@ -374,15 +470,42 @@ export default function EmployeeDashboard({ activeView = 'emp-dashboard' }) {
                 <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-500 mb-1.5">
                   Activity Timeline
                 </div>
-                <div className="space-y-1 border-l-2 border-[#0F294A]/25 pl-3">
-                  {act.progressHistory.map((p) => (
-                    <div key={p.progressId} className="text-xs flex flex-wrap items-baseline gap-2">
-                      <span className="font-mono text-[11px] font-semibold text-[#0F294A]">
-                        {p.updateDate} {formatTime12h(p.updateTime)}
-                      </span>
-                      <span className="text-slate-700">{p.progressDescription}</span>
-                    </div>
-                  ))}
+                <div className="space-y-1.5 border-l-2 border-[#0F294A]/25 pl-3">
+                  {act.progressHistory.map((p) => {
+                    const linkedFollowUp = findLinkedTodo(act.activityId, p.progressId);
+                    return (
+                      <div key={p.progressId} className="text-xs flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex flex-wrap items-baseline gap-2">
+                          <span className="font-mono text-[11px] font-semibold text-[#0F294A]">
+                            {p.updateDate} {formatTime12h(p.updateTime)}
+                          </span>
+                          <span className="text-slate-700">{p.progressDescription}</span>
+                        </div>
+                        <button
+                          onClick={() =>
+                            handlePushToTodo({
+                              sourceType: 'FollowUp',
+                              sourceMainId: act.activityId,
+                              sourceFollowUpId: p.progressId,
+                              sourceTitle: act.workTitle,
+                              taskTitle: p.progressDescription,
+                              category: act.workCategory,
+                              notes: `Follow-up from ${act.workTitle}`,
+                              dueDate: p.updateDate || today,
+                            })
+                          }
+                          className={`inline-flex items-center gap-1 px-2 py-0.5 rounded border text-[11px] font-semibold ${
+                            linkedFollowUp
+                              ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
+                              : 'border-indigo-200 bg-indigo-50 text-indigo-800 hover:bg-indigo-100'
+                          }`}
+                        >
+                          <ArrowRightCircle className="w-3 h-3" />
+                          {linkedFollowUp ? 'Update To-Do' : 'Push to To-Do'}
+                        </button>
+                      </div>
+                    );
+                  })}
                 </div>
               </div>
             )}
@@ -418,6 +541,28 @@ export default function EmployeeDashboard({ activeView = 'emp-dashboard' }) {
               </div>
               <div className="flex items-center gap-2">
                 <StatusBadge status={item.currentStatus} />
+                <button
+                  onClick={() =>
+                    handlePushToTodo({
+                      sourceType: 'MainWork',
+                      sourceMainId: item.submissionId,
+                      sourceFollowUpId: '',
+                      sourceTitle: item.taskDescription,
+                      taskTitle: item.taskDescription,
+                      category: item.workCategory,
+                      notes: item.workPending || item.workCompleted,
+                      dueDate: item.submissionDate || today,
+                    })
+                  }
+                  className={`inline-flex items-center gap-1 px-2 py-1 rounded-lg border text-xs font-semibold ${
+                    findLinkedTodo(item.submissionId)
+                      ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
+                      : 'border-indigo-200 bg-indigo-50 text-indigo-800 hover:bg-indigo-100'
+                  }`}
+                >
+                  <ArrowRightCircle className="w-3.5 h-3.5" />
+                  {findLinkedTodo(item.submissionId) ? 'Update To-Do' : 'Push to To-Do'}
+                </button>
                 <button
                   onClick={() => handleDeleteUpdate(item.submissionId)}
                   className="inline-flex items-center gap-1 px-2 py-1 rounded-lg border border-rose-200 bg-white text-rose-700 hover:bg-rose-50 text-xs font-semibold"
@@ -520,6 +665,13 @@ export default function EmployeeDashboard({ activeView = 'emp-dashboard' }) {
           </button>
         </div>
       </div>
+
+      {toast && (
+        <div className="flex items-center gap-2 p-3.5 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-sm font-medium">
+          <CheckCircle2 className="w-4 h-4 shrink-0" />
+          <span>{toast}</span>
+        </div>
+      )}
 
       {error && (
         <div className="p-4 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-sm">
@@ -816,29 +968,51 @@ export default function EmployeeDashboard({ activeView = 'emp-dashboard' }) {
               <table className="w-full text-left border-collapse text-sm">
                 <thead>
                   <tr className="bg-slate-50 border-b border-slate-200 text-xs uppercase tracking-wider text-slate-500">
-                    <th className="py-3 px-4 font-semibold">Task</th>
+                    <th className="py-3 px-4 font-semibold">Task &amp; Source Work</th>
                     <th className="py-3 px-4 font-semibold">Priority</th>
-                    <th className="py-3 px-4 font-semibold">Due Date</th>
+                    <th className="py-3 px-4 font-semibold">Target Date</th>
+                    <th className="py-3 px-4 font-semibold">Reminder Date</th>
                     <th className="py-3 px-4 font-semibold">Status</th>
-                    <th className="py-3 px-4 font-semibold text-right">Remove</th>
+                    <th className="py-3 px-4 font-semibold text-right">Actions</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
                   {todos.length === 0 ? (
                     <tr>
-                      <td colSpan={5} className="py-8 text-center text-slate-500">
+                      <td colSpan={6} className="py-8 text-center text-slate-500">
                         No To-Do items yet.
                       </td>
                     </tr>
                   ) : (
                     todos.map((t) => (
                       <tr key={t.todoId} className="hover:bg-slate-50">
-                        <td className="py-3 px-4">
+                        <td className="py-3 px-4 max-w-xs">
+                          {t.sourceTitle && (
+                            <div className="mb-1 inline-flex items-center gap-1 px-2 py-0.5 rounded bg-indigo-50 text-indigo-800 text-[10px] font-semibold">
+                              {t.sourceType === 'FollowUp' ? 'Follow-up from: ' : 'Main Work: '}
+                              {t.sourceTitle}
+                            </div>
+                          )}
                           <div className="font-semibold text-slate-900 text-xs">{t.taskTitle}</div>
                           {t.notes && <div className="text-[11px] text-slate-500 mt-0.5">{t.notes}</div>}
                         </td>
                         <td className="py-3 px-4 text-xs font-semibold text-slate-700">{t.priority}</td>
-                        <td className="py-3 px-4 text-xs text-slate-600">{t.dueDate || '—'}</td>
+                        <td className="py-3 px-4 text-xs">
+                          <input
+                            type="date"
+                            value={t.dueDate || ''}
+                            onChange={(e) => handleTodoFieldChange(t.todoId, 'dueDate', e.target.value)}
+                            className="px-2 py-1 rounded border border-slate-200 text-xs bg-white"
+                          />
+                        </td>
+                        <td className="py-3 px-4 text-xs">
+                          <input
+                            type="date"
+                            value={t.reminderDate || ''}
+                            onChange={(e) => handleTodoFieldChange(t.todoId, 'reminderDate', e.target.value)}
+                            className="px-2 py-1 rounded border border-slate-200 text-xs bg-white"
+                          />
+                        </td>
                         <td className="py-3 px-4">
                           <select
                             value={t.status}
@@ -852,7 +1026,16 @@ export default function EmployeeDashboard({ activeView = 'emp-dashboard' }) {
                             ))}
                           </select>
                         </td>
-                        <td className="py-3 px-4 text-right">
+                        <td className="py-3 px-4 text-right space-x-1.5 whitespace-nowrap">
+                          {t.sourceMainId && (
+                            <button
+                              onClick={() => handleOpenSourceWork(t)}
+                              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-blue-200 bg-blue-50 text-xs font-semibold text-[#0F294A] hover:bg-blue-100"
+                            >
+                              <ExternalLink className="w-3.5 h-3.5" />
+                              Source
+                            </button>
+                          )}
                           <button
                             onClick={() => handleDeleteTodo(t.todoId)}
                             className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-rose-200 text-xs font-semibold text-rose-700 hover:bg-rose-50"
@@ -1303,6 +1486,80 @@ export default function EmployeeDashboard({ activeView = 'emp-dashboard' }) {
         onClose={() => setModalOpen(false)}
         onSubmitted={fetchAll}
       />
+
+      {/* Source Work Viewer Modal (opened from To-Do List) */}
+      {sourceViewer && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60">
+          <div className="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-lg overflow-hidden animate-fade-in">
+            <div className="px-6 py-4 bg-[#0F294A] text-white flex items-center justify-between">
+              <div>
+                <h3 className="text-base font-bold">
+                  {sourceViewer.type === 'activity'
+                    ? sourceViewer.item.workTitle
+                    : sourceViewer.item.taskDescription}
+                </h3>
+                <p className="text-xs text-blue-200">
+                  Original {sourceViewer.type === 'activity' ? 'Timed Activity' : 'Daily Work Update'}
+                </p>
+              </div>
+              <button
+                onClick={() => setSourceViewer(null)}
+                className="p-1 rounded-lg text-blue-200 hover:text-white"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+            <div className="p-6 space-y-3 text-xs max-h-[70vh] overflow-y-auto">
+              {sourceViewer.type === 'activity' ? (
+                <>
+                  <div className="flex items-center justify-between">
+                    <span className="font-mono text-slate-500">{sourceViewer.item.activityId}</span>
+                    <StatusBadge status={sourceViewer.item.workStatus} />
+                  </div>
+                  <div className="text-slate-700">{sourceViewer.item.workDescription}</div>
+                  {sourceViewer.item.progressHistory?.length > 0 && (
+                    <div className="pt-2 border-t border-slate-200 space-y-1.5">
+                      <div className="font-semibold text-slate-600 uppercase text-[11px]">
+                        Activity Timeline
+                      </div>
+                      {sourceViewer.item.progressHistory.map((p) => (
+                        <div
+                          key={p.progressId}
+                          className={`p-2 rounded-lg border ${
+                            p.progressId === sourceViewer.followUpId
+                              ? 'bg-indigo-50 border-indigo-200'
+                              : 'bg-slate-50 border-slate-200'
+                          }`}
+                        >
+                          <span className="font-mono font-semibold text-[#0F294A]">
+                            {p.updateDate} {formatTime12h(p.updateTime)}:
+                          </span>{' '}
+                          {p.progressDescription}
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </>
+              ) : (
+                <>
+                  <div className="flex items-center justify-between">
+                    <span className="font-mono text-slate-500">{sourceViewer.item.submissionId}</span>
+                    <StatusBadge status={sourceViewer.item.currentStatus} />
+                  </div>
+                  <div>
+                    <span className="font-semibold">Completed:</span> {sourceViewer.item.workCompleted}
+                  </div>
+                  {sourceViewer.item.workPending && (
+                    <div>
+                      <span className="font-semibold">Pending:</span> {sourceViewer.item.workPending}
+                    </div>
+                  )}
+                </>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

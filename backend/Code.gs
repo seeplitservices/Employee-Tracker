@@ -72,7 +72,13 @@ const HEADERS = {
     'Priority',
     'Due Date',
     'Status',
-    'Notes'
+    'Notes',
+    'Source Type',
+    'Source Main ID',
+    'Source FollowUp ID',
+    'Source Title',
+    'Category',
+    'Reminder Date'
   ],
   Daily_Activities: [
     'Activity ID',
@@ -253,6 +259,9 @@ function doPost(e) {
 
       case 'deleteTodo':
         return jsonResponse_(handleDeleteTodo_(activeUser, body));
+
+      case 'pushToTodo':
+        return jsonResponse_(handlePushToTodo_(activeUser, body));
 
       case 'getActivities':
         return jsonResponse_(handleGetActivities_(activeUser, body));
@@ -1285,6 +1294,20 @@ function handleGetDashboardSummary_(user, body) {
  * TO-DO LIST
  * ========================================================================== */
 
+function ensureToDoHeaders_(ss) {
+  const sheet = findSheetByName_(ss, SHEETS.TODO_LIST);
+  if (!sheet) return;
+  const expected = HEADERS.ToDo_List;
+  const lastCol = sheet.getLastColumn();
+  if (lastCol > 0 && lastCol < expected.length) {
+    const missing = expected.slice(lastCol);
+    sheet.getRange(1, lastCol + 1, 1, missing.length).setValues([missing])
+      .setBackground('#0F294A')
+      .setFontColor('#FFFFFF')
+      .setFontWeight('bold');
+  }
+}
+
 function handleGetTodos_(user, body) {
   const filterDept = String((body && body.department) || '').trim();
   const filterEmpId = String((body && body.employeeId) || '').trim();
@@ -1302,7 +1325,13 @@ function handleGetTodos_(user, body) {
       priority: r['Priority'] || 'Medium',
       dueDate: formatDateCell_(r['Due Date']),
       status: r['Status'] || 'Pending',
-      notes: r['Notes'] || ''
+      notes: r['Notes'] || '',
+      sourceType: String(r['Source Type'] || 'Manual'),
+      sourceMainId: String(r['Source Main ID'] || ''),
+      sourceFollowUpId: String(r['Source FollowUp ID'] || ''),
+      sourceTitle: String(r['Source Title'] || ''),
+      category: String(r['Category'] || ''),
+      reminderDate: formatDateCell_(r['Reminder Date'])
     };
   });
 
@@ -1333,10 +1362,14 @@ function handleAddTodo_(user, body) {
     return { success: false, error: 'Task Title is required.' };
   }
 
+  const ss = getSpreadsheet_();
+  ensureToDoHeaders_(ss);
   const priority = String(body.priority || 'Medium').trim();
   const dueDate = String(body.dueDate || '').trim();
   const status = String(body.status || 'Pending').trim();
   const notes = String(body.notes || '').trim();
+  const reminderDate = String(body.reminderDate || '').trim();
+  const category = String(body.category || '').trim();
 
   const emp = findEmployeeById_(user['Employee ID']);
   const empName = emp ? emp['Employee Name'] : user['Username'];
@@ -1345,7 +1378,7 @@ function handleAddTodo_(user, body) {
   const todoId = 'TODO-' + Utilities.formatDate(now, TIMEZONE, 'yyyyMMdd-HHmmss') + '-' +
     Math.floor(100 + Math.random() * 900);
 
-  const sheet = getSpreadsheet_().getSheetByName(SHEETS.TODO_LIST);
+  const sheet = findSheetByName_(ss, SHEETS.TODO_LIST);
   sheet.appendRow([
     todoId,
     createdDate,
@@ -1356,8 +1389,15 @@ function handleAddTodo_(user, body) {
     priority,
     dueDate,
     status,
-    notes
+    notes,
+    'Manual',
+    '',
+    '',
+    '',
+    category,
+    reminderDate
   ]);
+  REQUEST_SHEET_CACHE_ = {};
 
   return {
     success: true,
@@ -1371,7 +1411,128 @@ function handleAddTodo_(user, body) {
       priority: priority,
       dueDate: dueDate,
       status: status,
-      notes: notes
+      notes: notes,
+      sourceType: 'Manual',
+      sourceMainId: '',
+      sourceFollowUpId: '',
+      sourceTitle: '',
+      category: category,
+      reminderDate: reminderDate
+    }
+  };
+}
+
+function handlePushToTodo_(user, body) {
+  const sourceType = String(body.sourceType || 'MainWork').trim(); // 'MainWork' | 'FollowUp'
+  const sourceMainId = String(body.sourceMainId || '').trim();
+  const sourceFollowUpId = String(body.sourceFollowUpId || '').trim();
+  const sourceTitle = String(body.sourceTitle || '').trim();
+  const taskTitle = String(body.taskTitle || sourceTitle || '').trim();
+  const category = String(body.category || '').trim();
+  const notes = String(body.notes || '').trim();
+  const dueDate = String(body.dueDate || Utilities.formatDate(new Date(), TIMEZONE, 'yyyy-MM-dd')).trim();
+  const priority = String(body.priority || 'Medium').trim();
+  const status = String(body.status || 'Pending').trim();
+  const reminderDate = String(body.reminderDate || '').trim();
+
+  if (!sourceMainId || !taskTitle) {
+    return { success: false, error: 'Source work ID and title are required to push to To-Do.' };
+  }
+
+  const ss = getSpreadsheet_();
+  ensureToDoHeaders_(ss);
+  const sheet = findSheetByName_(ss, SHEETS.TODO_LIST);
+  const rows = getSheetObjects_(SHEETS.TODO_LIST);
+
+  // Prevent duplicates: check existing To-Do for same employee + main ID + follow-up ID
+  const existing = rows.find(function (r) {
+    return (
+      String(r['Employee ID']) === user['Employee ID'] &&
+      String(r['Source Main ID'] || '') === sourceMainId &&
+      String(r['Source FollowUp ID'] || '') === sourceFollowUpId
+    );
+  });
+
+  if (existing) {
+    sheet.getRange(existing._row, 6).setValue(taskTitle);
+    sheet.getRange(existing._row, 8).setValue(dueDate);
+    sheet.getRange(existing._row, 10).setValue(notes);
+    sheet.getRange(existing._row, 14).setValue(sourceTitle);
+    sheet.getRange(existing._row, 15).setValue(category);
+    if (reminderDate) sheet.getRange(existing._row, 16).setValue(reminderDate);
+    REQUEST_SHEET_CACHE_ = {};
+
+    return {
+      success: true,
+      updated: true,
+      todo: {
+        todoId: existing['Todo ID'],
+        createdDate: formatDateCell_(existing['Created Date']),
+        employeeId: existing['Employee ID'],
+        employeeName: existing['Employee Name'],
+        department: existing['Department'],
+        taskTitle: taskTitle,
+        priority: existing['Priority'] || 'Medium',
+        dueDate: dueDate,
+        status: existing['Status'] || 'Pending',
+        notes: notes,
+        sourceType: sourceType,
+        sourceMainId: sourceMainId,
+        sourceFollowUpId: sourceFollowUpId,
+        sourceTitle: sourceTitle,
+        category: category,
+        reminderDate: reminderDate || formatDateCell_(existing['Reminder Date'])
+      }
+    };
+  }
+
+  const emp = findEmployeeById_(user['Employee ID']);
+  const empName = emp ? emp['Employee Name'] : user['Username'];
+  const now = new Date();
+  const createdDate = Utilities.formatDate(now, TIMEZONE, 'yyyy-MM-dd');
+  const todoId = 'TODO-' + Utilities.formatDate(now, TIMEZONE, 'yyyyMMdd-HHmmss') + '-' +
+    Math.floor(100 + Math.random() * 900);
+
+  sheet.appendRow([
+    todoId,
+    createdDate,
+    user['Employee ID'],
+    empName,
+    user['Department'],
+    taskTitle,
+    priority,
+    dueDate,
+    status,
+    notes,
+    sourceType,
+    sourceMainId,
+    sourceFollowUpId,
+    sourceTitle,
+    category,
+    reminderDate
+  ]);
+  REQUEST_SHEET_CACHE_ = {};
+
+  return {
+    success: true,
+    created: true,
+    todo: {
+      todoId: todoId,
+      createdDate: createdDate,
+      employeeId: user['Employee ID'],
+      employeeName: empName,
+      department: user['Department'],
+      taskTitle: taskTitle,
+      priority: priority,
+      dueDate: dueDate,
+      status: status,
+      notes: notes,
+      sourceType: sourceType,
+      sourceMainId: sourceMainId,
+      sourceFollowUpId: sourceFollowUpId,
+      sourceTitle: sourceTitle,
+      category: category,
+      reminderDate: reminderDate
     }
   };
 }
@@ -1380,7 +1541,9 @@ function handleUpdateTodo_(user, body) {
   const todoId = String(body.todoId || '').trim();
   if (!todoId) return { success: false, error: 'Todo ID is required.' };
 
-  const sheet = getSpreadsheet_().getSheetByName(SHEETS.TODO_LIST);
+  const ss = getSpreadsheet_();
+  ensureToDoHeaders_(ss);
+  const sheet = findSheetByName_(ss, SHEETS.TODO_LIST);
   const rows = getSheetObjects_(SHEETS.TODO_LIST);
   const target = rows.find(function (r) { return r['Todo ID'] === todoId; });
   if (!target) return { success: false, error: 'To-Do item not found.' };
@@ -1394,7 +1557,43 @@ function handleUpdateTodo_(user, body) {
   if (body.dueDate !== undefined) sheet.getRange(target._row, 8).setValue(String(body.dueDate).trim());
   if (body.status !== undefined) sheet.getRange(target._row, 9).setValue(String(body.status).trim());
   if (body.notes !== undefined) sheet.getRange(target._row, 10).setValue(String(body.notes).trim());
+  if (body.reminderDate !== undefined) sheet.getRange(target._row, 16).setValue(String(body.reminderDate).trim());
 
+  // Two-way sync: only update linked Main Work status when employee explicitly confirms completion
+  if (body.status === 'Completed' && body.confirmSourceCompletion === true) {
+    const mainId = String(target['Source Main ID'] || '').trim();
+    if (mainId && mainId.indexOf('ACT-') === 0) {
+      const actSheet = findSheetByName_(ss, SHEETS.DAILY_ACTIVITIES);
+      const actRows = getSheetObjects_(SHEETS.DAILY_ACTIVITIES);
+      const act = actRows.find(function (a) { return a['Activity ID'] === mainId; });
+      if (act && act['Work Status'] !== 'Completed') {
+        const now = new Date();
+        const dateStr = Utilities.formatDate(now, TIMEZONE, 'yyyy-MM-dd');
+        const timeStr = Utilities.formatDate(now, TIMEZONE, 'HH:mm:ss');
+        const sDate = formatDateCell_(act['Start Date']) || dateStr;
+        const sTime = formatTimeCell_(act['Start Time']) || timeStr;
+        const duration = formatDuration_(sDate, sTime, dateStr, timeStr);
+        actSheet.getRange(act._row, 7).setValue('Completed');
+        if (!act['Start Date']) actSheet.getRange(act._row, 8).setValue(sDate);
+        if (!act['Start Time']) actSheet.getRange(act._row, 9).setValue(sTime);
+        actSheet.getRange(act._row, 10).setValue(dateStr);
+        actSheet.getRange(act._row, 11).setValue(timeStr);
+        actSheet.getRange(act._row, 12).setValue(duration);
+        actSheet.getRange(act._row, 13).setValue(dateStr);
+        actSheet.getRange(act._row, 14).setValue(timeStr);
+        appendProgressHistory_(mainId, user['Employee ID'], 'Completed via To-Do List (' + duration + ')', dateStr, timeStr);
+      }
+    } else if (mainId && mainId.indexOf('SUB-') === 0) {
+      const updSheet = findSheetByName_(ss, SHEETS.DAILY_UPDATES);
+      const updRows = getSheetObjects_(SHEETS.DAILY_UPDATES);
+      const upd = updRows.find(function (u) { return u['Submission ID'] === mainId; });
+      if (upd) {
+        updSheet.getRange(upd._row, 11).setValue('Completed');
+      }
+    }
+  }
+
+  REQUEST_SHEET_CACHE_ = {};
   return { success: true, message: 'To-Do item updated.' };
 }
 
@@ -1705,6 +1904,17 @@ function handleEndActivity_(user, body) {
 
   const note = body.finalNotes ? 'Work Ended: ' + String(body.finalNotes).trim() : 'Work Ended (' + duration + ')';
   appendProgressHistory_(actId, user['Employee ID'], note, dateStr, timeStr);
+
+  // Sync linked To-Do items to Completed when main activity ends
+  const todoSheet = findSheetByName_(getSpreadsheet_(), SHEETS.TODO_LIST);
+  if (todoSheet) {
+    getSheetObjects_(SHEETS.TODO_LIST).forEach(function (t) {
+      if (String(t['Source Main ID'] || '') === actId && t['Status'] !== 'Completed') {
+        todoSheet.getRange(t._row, 9).setValue('Completed');
+      }
+    });
+  }
+  REQUEST_SHEET_CACHE_ = {};
 
   return {
     success: true,
