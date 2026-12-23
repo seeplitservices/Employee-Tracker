@@ -1088,6 +1088,15 @@ function handleSubmitDailyWork_(user, body) {
     ''
   ]);
 
+  const initialEntry = appendProgressHistory_(
+    subId,
+    user['Employee ID'],
+    '[' + currentStatus + '] ' + workCompleted,
+    subDate,
+    subTime
+  );
+  REQUEST_SHEET_CACHE_ = {};
+
   return {
     success: true,
     submission: {
@@ -1104,7 +1113,8 @@ function handleSubmitDailyWork_(user, body) {
       currentStatus: currentStatus,
       remarks: remarks,
       tomorrowsPlannedWork: tomorrowPlan,
-      managementComments: ''
+      managementComments: '',
+      updateHistory: [initialEntry]
     }
   };
 }
@@ -1159,6 +1169,16 @@ function handleUpdateDailyWork_(user, body) {
   sheet.getRange(target._row, 12).setValue(remarks);
   sheet.getRange(target._row, 13).setValue(tomorrowPlan);
 
+  const progressNote = String(body.progressNote || '').trim();
+  const updDate = /^\d{4}-\d{2}-\d{2}$/.test(String(body.updateDate || '').trim())
+    ? String(body.updateDate).trim()
+    : Utilities.formatDate(now, TIMEZONE, 'yyyy-MM-dd');
+  const updTime = /^\d{2}:\d{2}(:\d{2})?$/.test(String(body.updateTime || '').trim())
+    ? (String(body.updateTime).trim().length === 5 ? String(body.updateTime).trim() + ':00' : String(body.updateTime).trim())
+    : subTime;
+  const logDesc = '[' + currentStatus + '] ' + (progressNote || workCompleted);
+  appendProgressHistory_(submissionId, target['Employee ID'], logDesc, updDate, updTime);
+
   if (currentStatus === 'Completed') {
     const todoSheet = findSheetByName_(ss, SHEETS.TODO_LIST);
     if (todoSheet) {
@@ -1200,6 +1220,20 @@ function handleGetDailyUpdates_(user, body) {
   const filterStatus = String((body && body.status) || '').trim();
 
   const rows = getSheetObjects_(SHEETS.DAILY_UPDATES);
+  const historyRows = getSheetObjects_(SHEETS.WORK_PROGRESS_HISTORY);
+  const historyMap = {};
+  historyRows.forEach(function (h) {
+    const refId = h['Activity ID'];
+    if (!historyMap[refId]) historyMap[refId] = [];
+    historyMap[refId].push({
+      progressId: h['Progress ID'],
+      activityId: refId,
+      employeeId: h['Employee ID'],
+      progressDescription: h['Progress Description'],
+      updateDate: formatDateCell_(h['Update Date']),
+      updateTime: formatTimeCell_(h['Update Time'])
+    });
+  });
 
   let mapped = rows.map(function (r) {
     return {
@@ -1216,7 +1250,8 @@ function handleGetDailyUpdates_(user, body) {
       currentStatus: r['Current Status'],
       remarks: r['Remarks'],
       tomorrowsPlannedWork: r["Tomorrow's Planned Work"],
-      managementComments: r['Management Comments']
+      managementComments: r['Management Comments'],
+      updateHistory: historyMap[r['Submission ID']] || []
     };
   });
 

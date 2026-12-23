@@ -462,6 +462,16 @@ export async function demoRequest(action, payload = {}, token = null) {
         remarks: payload.remarks || '',
         tomorrowsPlannedWork: payload.tomorrowsPlannedWork || '',
         managementComments: '',
+        updateHistory: [
+          {
+            progressId: `PRG-${Date.now()}`,
+            activityId: '',
+            employeeId: currentUser.employeeId,
+            progressDescription: `[${payload.currentStatus}] ${payload.workCompleted}`,
+            updateDate: payload.submissionDate || now.toISOString().slice(0, 10),
+            updateTime: now.toTimeString().slice(0, 8),
+          },
+        ],
       };
       db.updates.unshift(sub);
       saveDb(db);
@@ -476,6 +486,19 @@ export async function demoRequest(action, payload = {}, token = null) {
         throw new Error('Forbidden');
       }
       const now = new Date();
+      const updDate = payload.updateDate || now.toISOString().slice(0, 10);
+      const updTime = payload.updateTime
+        ? (payload.updateTime.length === 5 ? `${payload.updateTime}:00` : payload.updateTime)
+        : now.toTimeString().slice(0, 8);
+      const nextStatus = payload.currentStatus ?? target.currentStatus;
+      const logEntry = {
+        progressId: `PRG-${Date.now()}`,
+        activityId: target.submissionId,
+        employeeId: target.employeeId,
+        progressDescription: `[${nextStatus}] ${payload.progressNote || payload.workCompleted || 'Status updated'}`,
+        updateDate: updDate,
+        updateTime: updTime,
+      };
       const updated = {
         ...target,
         submissionDate: payload.submissionDate || target.submissionDate,
@@ -484,9 +507,10 @@ export async function demoRequest(action, payload = {}, token = null) {
         taskDescription: payload.taskDescription ?? target.taskDescription,
         workCompleted: payload.workCompleted ?? target.workCompleted,
         workPending: payload.workPending ?? target.workPending,
-        currentStatus: payload.currentStatus ?? target.currentStatus,
+        currentStatus: nextStatus,
         remarks: payload.remarks ?? target.remarks,
         tomorrowsPlannedWork: payload.tomorrowsPlannedWork ?? target.tomorrowsPlannedWork,
+        updateHistory: [...(target.updateHistory || []), logEntry],
       };
       db.updates[idx] = updated;
       if (updated.currentStatus === 'Completed') {

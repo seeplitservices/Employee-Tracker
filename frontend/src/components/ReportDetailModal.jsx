@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { X, MessageSquarePlus, AlertCircle } from 'lucide-react';
 import StatusBadge from './StatusBadge';
 import { useAuth } from '../context/AuthContext';
+import { formatTime12h } from '../constants/workCategories';
 
 export default function ReportDetailModal({ report, onClose, onCommentAdded }) {
   const { callApi } = useAuth();
@@ -112,6 +113,24 @@ export default function ReportDetailModal({ report, onClose, onCommentAdded }) {
                 Remarks
               </div>
               <div className="mt-1 text-slate-700">{report.remarks}</div>
+            </div>
+          )}
+
+          {report.updateHistory && report.updateHistory.length > 0 && (
+            <div className="pt-3 border-t border-slate-200">
+              <div className="text-xs font-semibold uppercase tracking-wider text-slate-500 mb-2">
+                Updates Timeline ({report.updateHistory.length})
+              </div>
+              <div className="space-y-1.5 max-h-44 overflow-y-auto">
+                {report.updateHistory.map((h) => (
+                  <div key={h.progressId} className="p-2.5 rounded-lg bg-slate-50 border border-slate-200 text-xs">
+                    <span className="font-mono font-semibold text-[#0F294A]">
+                      {h.updateDate} {formatTime12h(h.updateTime)}:
+                    </span>{' '}
+                    <span className="text-slate-700">{h.progressDescription}</span>
+                  </div>
+                ))}
+              </div>
             </div>
           )}
 

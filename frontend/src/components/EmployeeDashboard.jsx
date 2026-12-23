@@ -610,6 +610,23 @@ export default function EmployeeDashboard({ activeView = 'emp-dashboard' }) {
                 </div>
               )}
             </div>
+            {item.updateHistory && item.updateHistory.length > 0 && (
+              <div className="pt-1">
+                <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-500 mb-1">
+                  Updates Timeline ({item.updateHistory.length})
+                </div>
+                <div className="space-y-1 border-l-2 border-[#0F294A]/25 pl-3">
+                  {item.updateHistory.map((h) => (
+                    <div key={h.progressId} className="text-xs flex flex-wrap items-baseline gap-2">
+                      <span className="font-mono text-[11px] font-semibold text-[#0F294A]">
+                        {h.updateDate} {formatTime12h(h.updateTime)}
+                      </span>
+                      <span className="text-slate-700">{h.progressDescription}</span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
             {item.managementComments && (
               <div className="mt-2 p-2.5 rounded-lg bg-blue-50 border border-blue-200 text-xs text-blue-900 whitespace-pre-line">
                 <div className="font-semibold flex items-center gap-1 mb-0.5">

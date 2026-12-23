@@ -4,7 +4,13 @@ import { useAuth } from '../context/AuthContext';
 import {
   STATUS_OPTIONS,
   getTodayDateISO,
+  formatTime12h,
 } from '../constants/workCategories';
+
+function getCurrentTimeHHMM() {
+  const now = new Date();
+  return `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
+}
 
 export default function DailyWorkFormModal({ isOpen, onClose, onSubmitted, editingWork = null }) {
   const { user, callApi } = useAuth();
@@ -17,12 +23,18 @@ export default function DailyWorkFormModal({ isOpen, onClose, onSubmitted, editi
   const [currentStatus, setCurrentStatus] = useState('In Progress');
   const [remarks, setRemarks] = useState('');
   const [tomorrowsPlannedWork, setTomorrowsPlannedWork] = useState('');
+  const [progressNote, setProgressNote] = useState('');
+  const [updateDate, setUpdateDate] = useState(getTodayDateISO());
+  const [updateTime, setUpdateTime] = useState(getCurrentTimeHHMM());
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
 
   useEffect(() => {
     if (!isOpen) return;
     setError('');
+    setProgressNote('');
+    setUpdateDate(getTodayDateISO());
+    setUpdateTime(getCurrentTimeHHMM());
     if (editingWork) {
       setSubmissionDate(editingWork.submissionDate || getTodayDateISO());
       setWorkCategory(editingWork.workCategory || '');
@@ -62,6 +74,9 @@ export default function DailyWorkFormModal({ isOpen, onClose, onSubmitted, editi
           currentStatus,
           remarks,
           tomorrowsPlannedWork,
+          progressNote: progressNote.trim(),
+          updateDate,
+          updateTime,
         });
       } else {
         await callApi('submitDailyWork', {
@@ -243,6 +258,68 @@ export default function DailyWorkFormModal({ isOpen, onClose, onSubmitted, editi
               className="w-full px-3 py-2 rounded-lg border border-slate-300 text-sm focus:outline-none focus:ring-2 focus:ring-[#0F294A]/20 focus:border-[#0F294A]"
             />
           </div>
+
+          {editingWork && (
+            <div className="p-4 rounded-xl bg-blue-50/70 border border-blue-200 space-y-3">
+              <div className="text-xs font-bold text-[#0F294A] uppercase tracking-wider">
+                Add New Progress Update (Date &amp; Time)
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-semibold text-slate-600 mb-1">
+                    Update Date
+                  </label>
+                  <input
+                    type="date"
+                    value={updateDate}
+                    onChange={(e) => setUpdateDate(e.target.value)}
+                    className="w-full px-3 py-1.5 rounded-lg border border-slate-300 text-xs bg-white"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-slate-600 mb-1">
+                    Update Time
+                  </label>
+                  <input
+                    type="time"
+                    value={updateTime}
+                    onChange={(e) => setUpdateTime(e.target.value)}
+                    className="w-full px-3 py-1.5 rounded-lg border border-slate-300 text-xs bg-white"
+                  />
+                </div>
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-slate-600 mb-1">
+                  New Update Note
+                </label>
+                <textarea
+                  rows={2}
+                  value={progressNote}
+                  onChange={(e) => setProgressNote(e.target.value)}
+                  placeholder="Add today's progress or status update (previous updates are preserved)..."
+                  className="w-full px-3 py-2 rounded-lg border border-slate-300 text-sm bg-white"
+                />
+              </div>
+
+              {editingWork.updateHistory && editingWork.updateHistory.length > 0 && (
+                <div className="pt-2 border-t border-blue-200">
+                  <div className="text-[11px] font-semibold text-slate-600 uppercase mb-1.5">
+                    Previous Updates ({editingWork.updateHistory.length})
+                  </div>
+                  <div className="space-y-1.5 max-h-36 overflow-y-auto">
+                    {editingWork.updateHistory.map((h) => (
+                      <div key={h.progressId} className="p-2 rounded-lg bg-white border border-blue-100 text-xs">
+                        <span className="font-mono font-semibold text-[#0F294A]">
+                          {h.updateDate} {formatTime12h(h.updateTime)}:
+                        </span>{' '}
+                        <span className="text-slate-700">{h.progressDescription}</span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
 
           <div className="pt-2 flex items-center justify-end gap-3 border-t border-slate-200">
             <button
