@@ -47,6 +47,7 @@ export default function EmployeeDashboard({ activeView = 'emp-dashboard' }) {
   const [error, setError] = useState('');
   const [toast, setToast] = useState('');
   const [sourceViewer, setSourceViewer] = useState(null);
+  const [editingWork, setEditingWork] = useState(null);
   const [modalOpen, setModalOpen] = useState(false);
   const [statusFilter, setStatusFilter] = useState('All');
   const [dateFilter, setDateFilter] = useState('');
@@ -539,8 +540,19 @@ export default function EmployeeDashboard({ activeView = 'emp-dashboard' }) {
                   {item.submissionDate} • {formatTime12h(item.submissionTime)}
                 </span>
               </div>
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
                 <StatusBadge status={item.currentStatus} />
+                <button
+                  onClick={() => {
+                    setEditingWork(item);
+                    setModalOpen(true);
+                  }}
+                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-slate-300 bg-white text-slate-700 hover:bg-slate-100 text-xs font-semibold"
+                  title="Edit / Update Status"
+                >
+                  <PenLine className="w-3.5 h-3.5" />
+                  {item.currentStatus === 'Completed' ? 'Edit' : 'Update Status'}
+                </button>
                 <button
                   onClick={() =>
                     handlePushToTodo({
@@ -1247,7 +1259,17 @@ export default function EmployeeDashboard({ activeView = 'emp-dashboard' }) {
                       <td className="py-3.5 px-4 max-w-xs text-xs text-blue-900 whitespace-pre-line">
                         {item.managementComments || <span className="text-slate-400">—</span>}
                       </td>
-                      <td className="py-3.5 px-4 text-right whitespace-nowrap">
+                      <td className="py-3.5 px-4 text-right whitespace-nowrap space-x-1.5">
+                        <button
+                          onClick={() => {
+                            setEditingWork(item);
+                            setModalOpen(true);
+                          }}
+                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-slate-300 bg-white text-xs font-semibold text-slate-700 hover:bg-slate-100"
+                        >
+                          <PenLine className="w-3.5 h-3.5" />
+                          {item.currentStatus === 'Completed' ? 'Edit' : 'Update'}
+                        </button>
                         <button
                           onClick={() => handleDeleteUpdate(item.submissionId)}
                           className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-rose-200 text-xs font-semibold text-rose-700 hover:bg-rose-50"
@@ -1483,7 +1505,11 @@ export default function EmployeeDashboard({ activeView = 'emp-dashboard' }) {
 
       <DailyWorkFormModal
         isOpen={modalOpen}
-        onClose={() => setModalOpen(false)}
+        editingWork={editingWork}
+        onClose={() => {
+          setModalOpen(false);
+          setEditingWork(null);
+        }}
         onSubmitted={fetchAll}
       />
 

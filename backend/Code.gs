@@ -239,6 +239,9 @@ function doPost(e) {
       case 'submitDailyWork':
         return jsonResponse_(handleSubmitDailyWork_(activeUser, body));
 
+      case 'updateDailyWork':
+        return jsonResponse_(handleUpdateDailyWork_(activeUser, body));
+
       case 'getDailyUpdates':
         return jsonResponse_(handleGetDailyUpdates_(activeUser, body));
 
@@ -1102,6 +1105,90 @@ function handleSubmitDailyWork_(user, body) {
       remarks: remarks,
       tomorrowsPlannedWork: tomorrowPlan,
       managementComments: ''
+    }
+  };
+}
+
+function handleUpdateDailyWork_(user, body) {
+  const submissionId = String(body.submissionId || '').trim();
+  if (!submissionId) {
+    return { success: false, error: 'Submission ID is required.' };
+  }
+
+  const ss = getSpreadsheet_();
+  const sheet = findSheetByName_(ss, SHEETS.DAILY_UPDATES);
+  const rows = getSheetObjects_(SHEETS.DAILY_UPDATES);
+  const target = rows.find(function (r) { return r['Submission ID'] === submissionId; });
+  if (!target) {
+    return { success: false, error: 'Daily work update not found.' };
+  }
+
+  if (!isAdmin_(user) && target['Employee ID'] !== user['Employee ID']) {
+    return { success: false, error: 'Forbidden: You can only update your own work entries.' };
+  }
+
+  const workCategory = body.workCategory !== undefined ? String(body.workCategory).trim() : String(target['Work Category'] || '');
+  const taskDescription = body.taskDescription !== undefined ? String(body.taskDescription).trim() : String(target['Task Description'] || '');
+  const workCompleted = body.workCompleted !== undefined ? String(body.workCompleted).trim() : String(target['Work Completed'] || '');
+  const workPending = body.workPending !== undefined ? String(body.workPending).trim() : String(target['Work Pending'] || '');
+  const currentStatus = body.currentStatus !== undefined ? String(body.currentStatus).trim() : String(target['Current Status'] || '');
+  const remarks = body.remarks !== undefined ? String(body.remarks).trim() : String(target['Remarks'] || '');
+  const tomorrowPlan = body.tomorrowsPlannedWork !== undefined ? String(body.tomorrowsPlannedWork).trim() : String(target["Tomorrow's Planned Work"] || '');
+
+  if (!workCategory || !taskDescription || !workCompleted || !currentStatus) {
+    return { success: false, error: 'Work Category, Task Description, Work Completed Today, and Current Status are required.' };
+  }
+  if (VALID_STATUSES.indexOf(currentStatus) === -1) {
+    return { success: false, error: 'Current Status must be Completed, In Progress, or Pending.' };
+  }
+
+  const now = new Date();
+  const customDate = String(body.submissionDate || '').trim();
+  const subDate = /^\d{4}-\d{2}-\d{2}$/.test(customDate)
+    ? customDate
+    : formatDateCell_(target['Submission Date']);
+  const subTime = Utilities.formatDate(now, TIMEZONE, 'HH:mm:ss');
+
+  sheet.getRange(target._row, 2).setValue(subDate);
+  sheet.getRange(target._row, 3).setValue(subTime);
+  sheet.getRange(target._row, 7).setValue(workCategory);
+  sheet.getRange(target._row, 8).setValue(taskDescription);
+  sheet.getRange(target._row, 9).setValue(workCompleted);
+  sheet.getRange(target._row, 10).setValue(workPending);
+  sheet.getRange(target._row, 11).setValue(currentStatus);
+  sheet.getRange(target._row, 12).setValue(remarks);
+  sheet.getRange(target._row, 13).setValue(tomorrowPlan);
+
+  if (currentStatus === 'Completed') {
+    const todoSheet = findSheetByName_(ss, SHEETS.TODO_LIST);
+    if (todoSheet) {
+      getSheetObjects_(SHEETS.TODO_LIST).forEach(function (t) {
+        if (String(t['Source Main ID'] || '') === submissionId && t['Status'] !== 'Completed') {
+          todoSheet.getRange(t._row, 9).setValue('Completed');
+        }
+      });
+    }
+  }
+
+  REQUEST_SHEET_CACHE_ = {};
+
+  return {
+    success: true,
+    submission: {
+      submissionId: submissionId,
+      submissionDate: subDate,
+      submissionTime: subTime,
+      employeeId: target['Employee ID'],
+      employeeName: target['Employee Name'],
+      department: target['Department'],
+      workCategory: workCategory,
+      taskDescription: taskDescription,
+      workCompleted: workCompleted,
+      workPending: workPending,
+      currentStatus: currentStatus,
+      remarks: remarks,
+      tomorrowsPlannedWork: tomorrowPlan,
+      managementComments: target['Management Comments'] || ''
     }
   };
 }

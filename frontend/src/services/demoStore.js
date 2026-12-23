@@ -468,6 +468,38 @@ export async function demoRequest(action, payload = {}, token = null) {
       return { success: true, submission: sub };
     }
 
+    case 'updateDailyWork': {
+      const idx = db.updates.findIndex((u) => u.submissionId === payload.submissionId);
+      if (idx === -1) throw new Error('Daily work update not found.');
+      const target = db.updates[idx];
+      if (!isAdmin && target.employeeId !== currentUser.employeeId) {
+        throw new Error('Forbidden');
+      }
+      const now = new Date();
+      const updated = {
+        ...target,
+        submissionDate: payload.submissionDate || target.submissionDate,
+        submissionTime: now.toTimeString().slice(0, 8),
+        workCategory: payload.workCategory ?? target.workCategory,
+        taskDescription: payload.taskDescription ?? target.taskDescription,
+        workCompleted: payload.workCompleted ?? target.workCompleted,
+        workPending: payload.workPending ?? target.workPending,
+        currentStatus: payload.currentStatus ?? target.currentStatus,
+        remarks: payload.remarks ?? target.remarks,
+        tomorrowsPlannedWork: payload.tomorrowsPlannedWork ?? target.tomorrowsPlannedWork,
+      };
+      db.updates[idx] = updated;
+      if (updated.currentStatus === 'Completed') {
+        (db.todos || []).forEach((t) => {
+          if (t.sourceMainId === updated.submissionId && t.status !== 'Completed') {
+            t.status = 'Completed';
+          }
+        });
+      }
+      saveDb(db);
+      return { success: true, submission: updated };
+    }
+
     case 'getDailyUpdates': {
       let list = [...db.updates];
       if (!isAdmin) {

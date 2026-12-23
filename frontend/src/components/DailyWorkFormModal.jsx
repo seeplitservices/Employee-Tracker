@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { X, Send, AlertCircle } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import {
@@ -6,7 +6,7 @@ import {
   getTodayDateISO,
 } from '../constants/workCategories';
 
-export default function DailyWorkFormModal({ isOpen, onClose, onSubmitted }) {
+export default function DailyWorkFormModal({ isOpen, onClose, onSubmitted, editingWork = null }) {
   const { user, callApi } = useAuth();
 
   const [submissionDate, setSubmissionDate] = useState(getTodayDateISO());
@@ -20,6 +20,30 @@ export default function DailyWorkFormModal({ isOpen, onClose, onSubmitted }) {
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
 
+  useEffect(() => {
+    if (!isOpen) return;
+    setError('');
+    if (editingWork) {
+      setSubmissionDate(editingWork.submissionDate || getTodayDateISO());
+      setWorkCategory(editingWork.workCategory || '');
+      setTaskDescription(editingWork.taskDescription || '');
+      setWorkCompleted(editingWork.workCompleted || '');
+      setWorkPending(editingWork.workPending || '');
+      setCurrentStatus(editingWork.currentStatus || 'In Progress');
+      setRemarks(editingWork.remarks || '');
+      setTomorrowsPlannedWork(editingWork.tomorrowsPlannedWork || '');
+    } else {
+      setSubmissionDate(getTodayDateISO());
+      setWorkCategory('');
+      setTaskDescription('');
+      setWorkCompleted('');
+      setWorkPending('');
+      setCurrentStatus('In Progress');
+      setRemarks('');
+      setTomorrowsPlannedWork('');
+    }
+  }, [isOpen, editingWork]);
+
   if (!isOpen) return null;
 
   const handleSubmit = async (e) => {
@@ -27,28 +51,34 @@ export default function DailyWorkFormModal({ isOpen, onClose, onSubmitted }) {
     setError('');
     setSubmitting(true);
     try {
-      await callApi('submitDailyWork', {
-        submissionDate,
-        workCategory,
-        taskDescription,
-        workCompleted,
-        workPending,
-        currentStatus,
-        remarks,
-        tomorrowsPlannedWork,
-      });
-      setSubmissionDate(getTodayDateISO());
-      setWorkCategory('');
-      setTaskDescription('');
-      setWorkCompleted('');
-      setWorkPending('');
-      setRemarks('');
-      setTomorrowsPlannedWork('');
-      setCurrentStatus('In Progress');
+      if (editingWork) {
+        await callApi('updateDailyWork', {
+          submissionId: editingWork.submissionId,
+          submissionDate,
+          workCategory,
+          taskDescription,
+          workCompleted,
+          workPending,
+          currentStatus,
+          remarks,
+          tomorrowsPlannedWork,
+        });
+      } else {
+        await callApi('submitDailyWork', {
+          submissionDate,
+          workCategory,
+          taskDescription,
+          workCompleted,
+          workPending,
+          currentStatus,
+          remarks,
+          tomorrowsPlannedWork,
+        });
+      }
       onSubmitted();
       onClose();
     } catch (err) {
-      setError(err.message || 'Failed to submit daily work update.');
+      setError(err.message || 'Failed to save daily work update.');
     } finally {
       setSubmitting(false);
     }
@@ -59,9 +89,13 @@ export default function DailyWorkFormModal({ isOpen, onClose, onSubmitted }) {
       <div className="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-2xl max-h-[92vh] flex flex-col overflow-hidden animate-fade-in">
         <div className="px-6 py-4 bg-[#0F294A] text-white flex items-center justify-between">
           <div>
-            <h2 className="text-lg font-bold">Submit Daily Work Update</h2>
+            <h2 className="text-lg font-bold">
+              {editingWork ? 'Edit / Update Daily Work' : 'Submit Daily Work Update'}
+            </h2>
             <p className="text-xs text-blue-200">
-              You can submit multiple work entries per day
+              {editingWork
+                ? `Updating ${editingWork.submissionId} — change status or progress till Completed`
+                : 'You can submit multiple work entries per day'}
             </p>
           </div>
           <button
@@ -224,7 +258,7 @@ export default function DailyWorkFormModal({ isOpen, onClose, onSubmitted }) {
               className="flex items-center gap-2 px-5 py-2 rounded-lg bg-[#0F294A] hover:bg-[#163A66] disabled:opacity-60 text-white text-sm font-semibold shadow-sm"
             >
               <Send className="w-4 h-4" />
-              {submitting ? 'Submitting...' : 'Submit Work Update'}
+              {submitting ? 'Saving...' : editingWork ? 'Save Update' : 'Submit Work Update'}
             </button>
           </div>
         </form>
