@@ -51,7 +51,8 @@ const HEADERS = {
     'Current Status',
     'Remarks',
     "Tomorrow's Planned Work",
-    'Management Comments'
+    'Management Comments',
+    'Daily Updates Log'
   ],
   Users: [
     'User ID',
@@ -1032,6 +1033,20 @@ function handleDeleteEmployee_(user, body) {
  * DAILY WORK UPDATES
  * ========================================================================== */
 
+function ensureDailyUpdatesHeaders_(ss) {
+  const sheet = findSheetByName_(ss, SHEETS.DAILY_UPDATES);
+  if (!sheet) return;
+  const expected = HEADERS.Daily_Updates;
+  const lastCol = sheet.getLastColumn();
+  if (lastCol > 0 && lastCol < expected.length) {
+    const missing = expected.slice(lastCol);
+    sheet.getRange(1, lastCol + 1, 1, missing.length).setValues([missing])
+      .setBackground('#0F294A')
+      .setFontColor('#FFFFFF')
+      .setFontWeight('bold');
+  }
+}
+
 function handleSubmitDailyWork_(user, body) {
   if (isAdmin_(user)) {
     return {
@@ -1070,7 +1085,10 @@ function handleSubmitDailyWork_(user, body) {
   const subId = 'SUB-' + Utilities.formatDate(now, TIMEZONE, 'yyyyMMdd-HHmmss') + '-' +
     Math.floor(100 + Math.random() * 900);
 
-  const sheet = getSpreadsheet_().getSheetByName(SHEETS.DAILY_UPDATES);
+  const ss = getSpreadsheet_();
+  ensureDailyUpdatesHeaders_(ss);
+  const sheet = findSheetByName_(ss, SHEETS.DAILY_UPDATES);
+  const initialLogLine = '[' + subDate + ' ' + subTime + '] [' + currentStatus + '] ' + workCompleted;
   sheet.appendRow([
     subId,
     subDate,
@@ -1085,7 +1103,8 @@ function handleSubmitDailyWork_(user, body) {
     currentStatus,
     remarks,
     tomorrowPlan,
-    ''
+    '',
+    initialLogLine
   ]);
 
   const initialEntry = appendProgressHistory_(
@@ -1178,6 +1197,12 @@ function handleUpdateDailyWork_(user, body) {
     : subTime;
   const logDesc = '[' + currentStatus + '] ' + (progressNote || workCompleted);
   appendProgressHistory_(submissionId, target['Employee ID'], logDesc, updDate, updTime);
+
+  ensureDailyUpdatesHeaders_(ss);
+  const newLogLine = '[' + updDate + ' ' + updTime + '] ' + logDesc;
+  const existingLog = String(target['Daily Updates Log'] || '').trim();
+  const combinedLog = existingLog ? existingLog + '\n' + newLogLine : newLogLine;
+  sheet.getRange(target._row, 15).setValue(combinedLog);
 
   if (currentStatus === 'Completed') {
     const todoSheet = findSheetByName_(ss, SHEETS.TODO_LIST);

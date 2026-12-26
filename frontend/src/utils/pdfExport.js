@@ -1,14 +1,17 @@
 import jsPDF from 'jspdf';
 import autoTable from 'jspdf-autotable';
+import { combineWorksForExport } from './csvExport';
 
 /**
- * Generate and download a corporate PDF report for daily work updates.
+ * Generate and download a corporate PDF report for daily work updates & activities.
  */
 export function exportUpdatesToPDF(
   updates,
   title = 'Daily Work Report',
-  filenamePrefix = 'SEEPL_Daily_Work_Report'
+  filenamePrefix = 'SEEPL_Daily_Work_Report',
+  activities = []
 ) {
+  const combined = combineWorksForExport(updates, activities);
   const doc = new jsPDF({ orientation: 'landscape', unit: 'pt', format: 'a4' });
   const today = new Date().toISOString().slice(0, 10);
 
@@ -23,45 +26,50 @@ export function exportUpdatesToPDF(
 
   doc.setFontSize(10);
   doc.setFont('helvetica', 'normal');
-  doc.text(`${title}  |  Generated: ${today}  |  Total Records: ${updates.length}`, 36, 43);
+  doc.text(`${title}  |  Generated: ${today}  |  Total Records: ${combined.length}`, 36, 43);
 
   const head = [[
     'Date & Time',
     'Employee',
     'Department',
     'Category',
-    'Task Description',
-    'Work Completed',
-    'Work Pending',
+    'Task / Work Title',
+    'Work Completed / Details',
+    'Daily Updates Log',
     'Status',
   ]];
 
-  const body = updates.map((u) => [
-    `${u.submissionDate || ''}\n${u.submissionTime || ''}`,
-    `${u.employeeName || ''}\n(${u.employeeId || ''})`,
-    u.department || '',
-    u.workCategory || '',
-    u.taskDescription || '',
-    u.workCompleted || '',
-    u.workPending || '—',
-    u.currentStatus === 'In Progress' ? 'Ongoing' : u.currentStatus || '',
+  const body = combined.map((r) => [
+    `${r.date || ''}\n${r.time || ''}`,
+    `${r.employeeName || ''}\n(${r.employeeId || ''})`,
+    r.department || '',
+    r.category || '',
+    r.title || '',
+    r.workCompleted || '',
+    r.updatesLog || '—',
+    r.status === 'In Progress' ? 'Ongoing' : r.status || '',
   ]);
 
   autoTable(doc, {
     startY: 72,
     head,
     body,
-    styles: { fontSize: 8, cellPadding: 5, overflow: 'linebreak' },
+    styles: { fontSize: 7.5, cellPadding: 4, overflow: 'linebreak' },
     headStyles: { fillColor: [15, 41, 74], textColor: 255, fontStyle: 'bold' },
     alternateRowStyles: { fillColor: [248, 250, 252] },
-    margin: { left: 36, right: 36 },
+    margin: { left: 28, right: 28 },
   });
 
   doc.save(`${filenamePrefix}_${today}.pdf`);
 }
 
-export function exportWorkByStatusPDF(updates, statusType, scopeLabel = 'Company') {
+export function exportWorkByStatusPDF(updates, statusType, scopeLabel = 'Company', activities = []) {
   const map = {
+    All: {
+      match: null,
+      title: `${scopeLabel} — All Works Report`,
+      prefix: `SEEPL_${scopeLabel}_All_Works`,
+    },
     Completed: {
       match: 'Completed',
       title: `${scopeLabel} — Completed Work Report`,
@@ -77,13 +85,9 @@ export function exportWorkByStatusPDF(updates, statusType, scopeLabel = 'Company
       title: `${scopeLabel} — Pending Work Report`,
       prefix: `SEEPL_${scopeLabel}_Pending_Work`,
     },
-    All: {
-      match: null,
-      title: `${scopeLabel} — Daily Work Report`,
-      prefix: `SEEPL_${scopeLabel}_Work_Report`,
-    },
   };
   const cfg = map[statusType] || map.All;
-  const filtered = cfg.match ? updates.filter((u) => u.currentStatus === cfg.match) : updates;
-  exportUpdatesToPDF(filtered, cfg.title, cfg.prefix.replace(/\s+/g, '_'));
+  const filteredUpdates = cfg.match ? updates.filter((u) => u.currentStatus === cfg.match) : updates;
+  const filteredActivities = cfg.match ? activities.filter((a) => a.workStatus === cfg.match) : activities;
+  exportUpdatesToPDF(filteredUpdates, cfg.title, cfg.prefix.replace(/\s+/g, '_'), filteredActivities);
 }

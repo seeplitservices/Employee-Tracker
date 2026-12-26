@@ -635,7 +635,37 @@ export default function ManagementDashboard({ activeView = 'admin-dashboard' }) 
 
       {/* Download Reports Dedicated Section (CSV & PDF) */}
       {activeView === 'admin-reports' && (
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
+          <div className="bg-white rounded-2xl border border-[#0F294A]/25 p-5 shadow-sm flex flex-col justify-between gap-4">
+            <div>
+              <div className="flex items-center justify-between">
+                <span className="text-sm font-bold text-[#0F294A]">All Works</span>
+                <FileCheck2 className="w-5 h-5 text-[#0F294A]" />
+              </div>
+              <p className="text-xs text-slate-500 mt-1">
+                {updates.length + activities.length} total record(s) matching filters
+              </p>
+            </div>
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                onClick={() => exportWorkByStatus(updates, 'All', scopeLabel, activities)}
+                disabled={updates.length + activities.length === 0}
+                className="inline-flex items-center justify-center gap-1.5 px-3 py-2.5 rounded-xl bg-slate-100 border border-slate-300 hover:bg-slate-200 disabled:opacity-50 text-slate-900 text-xs font-semibold"
+              >
+                <Download className="w-4 h-4" />
+                Excel CSV
+              </button>
+              <button
+                onClick={() => exportWorkByStatusPDF(updates, 'All', scopeLabel, activities)}
+                disabled={updates.length + activities.length === 0}
+                className="inline-flex items-center justify-center gap-1.5 px-3 py-2.5 rounded-xl bg-[#0F294A] hover:bg-[#163A66] disabled:opacity-50 text-white text-xs font-semibold"
+              >
+                <FileText className="w-4 h-4" />
+                PDF
+              </button>
+            </div>
+          </div>
+
           <div className="bg-white rounded-2xl border border-emerald-200 p-5 shadow-sm flex flex-col justify-between gap-4">
             <div>
               <div className="flex items-center justify-between">
@@ -643,21 +673,21 @@ export default function ManagementDashboard({ activeView = 'admin-dashboard' }) 
                 <CheckCircle2 className="w-5 h-5 text-emerald-600" />
               </div>
               <p className="text-xs text-slate-500 mt-1">
-                {completedCount} record(s) matching current filters
+                {completedCount + activities.filter((a) => a.workStatus === 'Completed').length} record(s) matching filters
               </p>
             </div>
             <div className="grid grid-cols-2 gap-2">
               <button
-                onClick={() => exportWorkByStatus(updates, 'Completed', scopeLabel)}
-                disabled={completedCount === 0}
+                onClick={() => exportWorkByStatus(updates, 'Completed', scopeLabel, activities)}
+                disabled={completedCount + activities.filter((a) => a.workStatus === 'Completed').length === 0}
                 className="inline-flex items-center justify-center gap-1.5 px-3 py-2.5 rounded-xl bg-emerald-50 border border-emerald-300 hover:bg-emerald-100 disabled:opacity-50 text-emerald-900 text-xs font-semibold"
               >
                 <Download className="w-4 h-4" />
                 Excel CSV
               </button>
               <button
-                onClick={() => exportWorkByStatusPDF(updates, 'Completed', scopeLabel)}
-                disabled={completedCount === 0}
+                onClick={() => exportWorkByStatusPDF(updates, 'Completed', scopeLabel, activities)}
+                disabled={completedCount + activities.filter((a) => a.workStatus === 'Completed').length === 0}
                 className="inline-flex items-center justify-center gap-1.5 px-3 py-2.5 rounded-xl bg-emerald-700 hover:bg-emerald-800 disabled:opacity-50 text-white text-xs font-semibold"
               >
                 <FileText className="w-4 h-4" />
@@ -673,21 +703,21 @@ export default function ManagementDashboard({ activeView = 'admin-dashboard' }) 
                 <Clock3 className="w-5 h-5 text-amber-600" />
               </div>
               <p className="text-xs text-slate-500 mt-1">
-                {ongoingCount} record(s) matching current filters
+                {ongoingCount + activities.filter((a) => a.workStatus === 'In Progress').length} record(s) matching filters
               </p>
             </div>
             <div className="grid grid-cols-2 gap-2">
               <button
-                onClick={() => exportWorkByStatus(updates, 'Ongoing', scopeLabel)}
-                disabled={ongoingCount === 0}
+                onClick={() => exportWorkByStatus(updates, 'Ongoing', scopeLabel, activities)}
+                disabled={ongoingCount + activities.filter((a) => a.workStatus === 'In Progress').length === 0}
                 className="inline-flex items-center justify-center gap-1.5 px-3 py-2.5 rounded-xl bg-amber-50 border border-amber-300 hover:bg-amber-100 disabled:opacity-50 text-amber-900 text-xs font-semibold"
               >
                 <Download className="w-4 h-4" />
                 Excel CSV
               </button>
               <button
-                onClick={() => exportWorkByStatusPDF(updates, 'Ongoing', scopeLabel)}
-                disabled={ongoingCount === 0}
+                onClick={() => exportWorkByStatusPDF(updates, 'Ongoing', scopeLabel, activities)}
+                disabled={ongoingCount + activities.filter((a) => a.workStatus === 'In Progress').length === 0}
                 className="inline-flex items-center justify-center gap-1.5 px-3 py-2.5 rounded-xl bg-amber-600 hover:bg-amber-700 disabled:opacity-50 text-white text-xs font-semibold"
               >
                 <FileText className="w-4 h-4" />
@@ -703,21 +733,21 @@ export default function ManagementDashboard({ activeView = 'admin-dashboard' }) 
                 <AlertTriangle className="w-5 h-5 text-rose-600" />
               </div>
               <p className="text-xs text-slate-500 mt-1">
-                {pendingCount} record(s) matching current filters
+                {pendingCount + activities.filter((a) => a.workStatus === 'Pending').length} record(s) matching filters
               </p>
             </div>
             <div className="grid grid-cols-2 gap-2">
               <button
-                onClick={() => exportWorkByStatus(updates, 'Pending', scopeLabel)}
-                disabled={pendingCount === 0}
+                onClick={() => exportWorkByStatus(updates, 'Pending', scopeLabel, activities)}
+                disabled={pendingCount + activities.filter((a) => a.workStatus === 'Pending').length === 0}
                 className="inline-flex items-center justify-center gap-1.5 px-3 py-2.5 rounded-xl bg-rose-50 border border-rose-300 hover:bg-rose-100 disabled:opacity-50 text-rose-900 text-xs font-semibold"
               >
                 <Download className="w-4 h-4" />
                 Excel CSV
               </button>
               <button
-                onClick={() => exportWorkByStatusPDF(updates, 'Pending', scopeLabel)}
-                disabled={pendingCount === 0}
+                onClick={() => exportWorkByStatusPDF(updates, 'Pending', scopeLabel, activities)}
+                disabled={pendingCount + activities.filter((a) => a.workStatus === 'Pending').length === 0}
                 className="inline-flex items-center justify-center gap-1.5 px-3 py-2.5 rounded-xl bg-rose-700 hover:bg-rose-800 disabled:opacity-50 text-white text-xs font-semibold"
               >
                 <FileText className="w-4 h-4" />
@@ -817,48 +847,64 @@ export default function ManagementDashboard({ activeView = 'admin-dashboard' }) 
             {activeView !== 'admin-reports' && (
               <div className="flex flex-wrap gap-2">
                 <button
-                  onClick={() => exportWorkByStatus(updates, 'Completed', scopeLabel)}
-                  disabled={completedCount === 0}
+                  onClick={() => exportWorkByStatus(updates, 'All', scopeLabel, activities)}
+                  disabled={updates.length + activities.length === 0}
+                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-slate-300 bg-slate-100 text-slate-800 text-xs font-semibold disabled:opacity-40"
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  All Works CSV ({updates.length + activities.length})
+                </button>
+                <button
+                  onClick={() => exportWorkByStatusPDF(updates, 'All', scopeLabel, activities)}
+                  disabled={updates.length + activities.length === 0}
+                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-[#0F294A] text-white text-xs font-semibold disabled:opacity-40"
+                >
+                  <FileText className="w-3.5 h-3.5" />
+                  All PDF
+                </button>
+                <button
+                  onClick={() => exportWorkByStatus(updates, 'Completed', scopeLabel, activities)}
+                  disabled={completedCount === 0 && activities.filter((a) => a.workStatus === 'Completed').length === 0}
                   className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-emerald-200 bg-emerald-50 text-emerald-800 text-xs font-semibold disabled:opacity-40"
                 >
                   <Download className="w-3.5 h-3.5" />
                   Completed CSV ({completedCount})
                 </button>
                 <button
-                  onClick={() => exportWorkByStatusPDF(updates, 'Completed', scopeLabel)}
-                  disabled={completedCount === 0}
+                  onClick={() => exportWorkByStatusPDF(updates, 'Completed', scopeLabel, activities)}
+                  disabled={completedCount === 0 && activities.filter((a) => a.workStatus === 'Completed').length === 0}
                   className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-emerald-700 text-white text-xs font-semibold disabled:opacity-40"
                 >
                   <FileText className="w-3.5 h-3.5" />
                   PDF
                 </button>
                 <button
-                  onClick={() => exportWorkByStatus(updates, 'Ongoing', scopeLabel)}
-                  disabled={ongoingCount === 0}
+                  onClick={() => exportWorkByStatus(updates, 'Ongoing', scopeLabel, activities)}
+                  disabled={ongoingCount === 0 && activities.filter((a) => a.workStatus === 'In Progress').length === 0}
                   className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-amber-200 bg-amber-50 text-amber-800 text-xs font-semibold disabled:opacity-40"
                 >
                   <Download className="w-3.5 h-3.5" />
                   Ongoing CSV ({ongoingCount})
                 </button>
                 <button
-                  onClick={() => exportWorkByStatusPDF(updates, 'Ongoing', scopeLabel)}
-                  disabled={ongoingCount === 0}
+                  onClick={() => exportWorkByStatusPDF(updates, 'Ongoing', scopeLabel, activities)}
+                  disabled={ongoingCount === 0 && activities.filter((a) => a.workStatus === 'In Progress').length === 0}
                   className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-amber-600 text-white text-xs font-semibold disabled:opacity-40"
                 >
                   <FileText className="w-3.5 h-3.5" />
                   PDF
                 </button>
                 <button
-                  onClick={() => exportWorkByStatus(updates, 'Pending', scopeLabel)}
-                  disabled={pendingCount === 0}
+                  onClick={() => exportWorkByStatus(updates, 'Pending', scopeLabel, activities)}
+                  disabled={pendingCount === 0 && activities.filter((a) => a.workStatus === 'Pending').length === 0}
                   className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-rose-200 bg-rose-50 text-rose-800 text-xs font-semibold disabled:opacity-40"
                 >
                   <Download className="w-3.5 h-3.5" />
                   Pending CSV ({pendingCount})
                 </button>
                 <button
-                  onClick={() => exportWorkByStatusPDF(updates, 'Pending', scopeLabel)}
-                  disabled={pendingCount === 0}
+                  onClick={() => exportWorkByStatusPDF(updates, 'Pending', scopeLabel, activities)}
+                  disabled={pendingCount === 0 && activities.filter((a) => a.workStatus === 'Pending').length === 0}
                   className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-rose-700 text-white text-xs font-semibold disabled:opacity-40"
                 >
                   <FileText className="w-3.5 h-3.5" />

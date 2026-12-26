@@ -873,48 +873,64 @@ export default function EmployeeDashboard({ activeView = 'emp-dashboard' }) {
           </div>
           <div className="flex flex-wrap gap-2">
             <button
-              onClick={() => exportWorkByStatus(updates, 'Completed', user?.employeeId || 'My')}
-              disabled={completedUpdates.length === 0}
+              onClick={() => exportWorkByStatus(updates, 'All', user?.employeeId || 'My', activities)}
+              disabled={updates.length + activities.length === 0}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-100 border border-slate-300 text-slate-800 text-xs font-semibold disabled:opacity-40"
+            >
+              <Download className="w-3.5 h-3.5" />
+              All Works CSV ({updates.length + activities.length})
+            </button>
+            <button
+              onClick={() => exportWorkByStatusPDF(updates, 'All', user?.employeeId || 'My', activities)}
+              disabled={updates.length + activities.length === 0}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#0F294A] text-white text-xs font-semibold disabled:opacity-40"
+            >
+              <FileText className="w-3.5 h-3.5" />
+              All Works PDF
+            </button>
+            <button
+              onClick={() => exportWorkByStatus(updates, 'Completed', user?.employeeId || 'My', activities)}
+              disabled={completedUpdates.length + completedActivities.length === 0}
               className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs font-semibold disabled:opacity-40"
             >
               <Download className="w-3.5 h-3.5" />
-              Completed CSV ({completedUpdates.length})
+              Completed CSV ({completedUpdates.length + completedActivities.length})
             </button>
             <button
-              onClick={() => exportWorkByStatusPDF(updates, 'Completed', user?.employeeId || 'My')}
-              disabled={completedUpdates.length === 0}
+              onClick={() => exportWorkByStatusPDF(updates, 'Completed', user?.employeeId || 'My', activities)}
+              disabled={completedUpdates.length + completedActivities.length === 0}
               className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-700 text-white text-xs font-semibold disabled:opacity-40"
             >
               <FileText className="w-3.5 h-3.5" />
               Completed PDF
             </button>
             <button
-              onClick={() => exportWorkByStatus(updates, 'Ongoing', user?.employeeId || 'My')}
-              disabled={ongoingUpdates.length === 0}
+              onClick={() => exportWorkByStatus(updates, 'Ongoing', user?.employeeId || 'My', activities)}
+              disabled={ongoingUpdates.length + ongoingActivities.length === 0}
               className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-amber-50 border border-amber-200 text-amber-800 text-xs font-semibold disabled:opacity-40"
             >
               <Download className="w-3.5 h-3.5" />
-              Ongoing CSV ({ongoingUpdates.length})
+              Ongoing CSV ({ongoingUpdates.length + ongoingActivities.length})
             </button>
             <button
-              onClick={() => exportWorkByStatusPDF(updates, 'Ongoing', user?.employeeId || 'My')}
-              disabled={ongoingUpdates.length === 0}
+              onClick={() => exportWorkByStatusPDF(updates, 'Ongoing', user?.employeeId || 'My', activities)}
+              disabled={ongoingUpdates.length + ongoingActivities.length === 0}
               className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-amber-600 text-white text-xs font-semibold disabled:opacity-40"
             >
               <FileText className="w-3.5 h-3.5" />
               Ongoing PDF
             </button>
             <button
-              onClick={() => exportWorkByStatus(updates, 'Pending', user?.employeeId || 'My')}
-              disabled={pendingUpdates.length === 0}
+              onClick={() => exportWorkByStatus(updates, 'Pending', user?.employeeId || 'My', activities)}
+              disabled={pendingUpdates.length + pendingActivities.length === 0}
               className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-rose-50 border border-rose-200 text-rose-800 text-xs font-semibold disabled:opacity-40"
             >
               <Download className="w-3.5 h-3.5" />
-              Pending CSV ({pendingUpdates.length})
+              Pending CSV ({pendingUpdates.length + pendingActivities.length})
             </button>
             <button
-              onClick={() => exportWorkByStatusPDF(updates, 'Pending', user?.employeeId || 'My')}
-              disabled={pendingUpdates.length === 0}
+              onClick={() => exportWorkByStatusPDF(updates, 'Pending', user?.employeeId || 'My', activities)}
+              disabled={pendingUpdates.length + pendingActivities.length === 0}
               className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-rose-700 text-white text-xs font-semibold disabled:opacity-40"
             >
               <FileText className="w-3.5 h-3.5" />
